@@ -18,6 +18,7 @@ from scripts.demo import isolated_demo, reset
 
 _SUCCESS = "voice_call_success"
 _FAILURE = "voice_call_model_failure"
+_PARENT_ERROR = "Simulated model failure: the model failed 3 times, and the call was handed to a person."
 _REPLIES = ("मेरे फ्रिज में ठंडक नहीं हो रही है।", "मेरा घर शिव मंदिर के पास है।", "हाँ, 09-11 का समय ठीक है।")
 _MOCK_PHONE = re.compile(r"\+9100000000\d{2}")
 
@@ -74,7 +75,7 @@ def trace_call(api: TestClient, name: str, *, failure: bool):
         assert postgres.get_visit(1).status == expected, "The expected visit status was not saved."
         if failure:
             assert result["reason"] == "Automatic understanding is not available.", "The handoff reason was different."
-        root.end(outputs=result)
+        root.end(outputs=result, error=_PARENT_ERROR if failure else None)
     return root, thread_id
 
 
@@ -82,6 +83,10 @@ def _verify_uploaded(uploads: Uploads, root, thread_id: str, *, failure: bool) -
     root_id = str(root.id)
     accepted = uploads.runs.get(root_id, {})
     assert accepted.get("end_time"), "LangSmith did not acknowledge the completed parent trace."
+    assert accepted.get("error") == (_PARENT_ERROR if failure else None), "The parent error did not match the call outcome."
+    outputs = accepted.get("outputs", {})
+    assert outputs.get("outcome") == ("needs_human" if failure else "confirmed"), "The parent is missing the call outputs."
+    assert outputs.get("done") and outputs.get("needs_human") is failure, "The parent call outputs are incomplete."
     graph_runs = [run for run in uploads.runs.values() if run.get("trace_id") == root_id and
                   run.get("name", "").startswith("voice_call_") and run.get("parent_run_id") == root_id]
     assert len(graph_runs) == (3 if failure else 5), "The API turns were not grouped under their parent trace."
@@ -115,6 +120,8 @@ def main() -> int:
                 time = root.start_time.astimezone(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
                 result = "needs_human; 3 model errors" if failure else "confirmed"
                 print(f"{root.name} | {time} | {turns} API turns | {result} | LangSmith accepted | run {root.id}")
+                if failure:
+                    print(f"Parent error: {uploads.runs[str(root.id)]['error']}")
     except AssertionError as error:
         print(f"Trace verification failed: {error}")
         return 1
