@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+langgraph
+langgraph-checkpoint-postgres
+langchain
+langchain-google-genai
+langsmith
+psycopg[binary]
+pymongo
+python-dotenv
+pytest
