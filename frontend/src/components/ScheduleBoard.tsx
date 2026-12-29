@@ -129,9 +129,9 @@ export default function ScheduleBoard({
                   const didChange = changedKeys.has(key);
 
                   return (
-                    <td key={slot} className="align-top p-0">
+                    <td key={slot} className="h-px align-stretch p-0">
                       <div
-                        className={`flex min-h-[112px] flex-col rounded-md p-3 ${style.className} ${
+                        className={`flex h-full min-h-[112px] flex-col rounded-md p-3 ${style.className} ${
                           didChange ? "slot-changed" : ""
                         }`}
                       >
@@ -181,7 +181,7 @@ export default function ScheduleBoard({
                 className="rounded-md border border-dashed border-tentative-ink/50 bg-tentative-bg px-3 py-1.5 text-[14px] text-tentative-ink"
               >
                 <span className="font-semibold">{person.customer_name}</span>:{" "}
-                {person.appliance}, prefers {person.preferred_slot}
+                {person.appliance}, prefers {person.preferred_slot ?? "any time"}
               </li>
             ))}
           </ul>

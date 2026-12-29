@@ -86,7 +86,7 @@ export interface WaitingCustomer {
   customer_id: number;
   customer_name: string;
   appliance: string;
-  preferred_slot: Slot;
+  preferred_slot: Slot | null;
 }
 
 export const SLOTS: Slot[] = ["09-11", "11-13", "14-16", "16-18"];
@@ -108,18 +108,28 @@ const API_URL = (
 // ---------- Real HTTP implementation ----------
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
   try {
-    const response = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${API_URL}${path}`, {
       headers: { "Content-Type": "application/json" },
       ...init,
     });
-    if (!response.ok) {
-      throw new Error(SERVER_ERROR_MESSAGE);
-    }
-    return (await response.json()) as T;
   } catch {
     throw new Error(SERVER_ERROR_MESSAGE);
   }
+  if (!response.ok) {
+    let detail: string | null = null;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string" && body.detail.trim()) {
+        detail = body.detail.trim();
+      }
+    } catch {
+      detail = null;
+    }
+    throw new Error(detail ?? `Request failed (${response.status}).`);
+  }
+  return (await response.json()) as T;
 }
 
 // ---------- Fake implementation matching app/db/seed.py ----------
@@ -579,7 +589,7 @@ export async function getHumanCases(): Promise<HumanCase[]> {
 
 export async function getWaitingCustomers(): Promise<WaitingCustomer[]> {
   if (!USE_FAKE) {
-    return [];
+    return requestJson<WaitingCustomer[]>("/waiting-list");
   }
   return fakeDb.waiting.map((w) => ({ ...w }));
 }
@@ -968,7 +978,7 @@ export async function closeDay(): Promise<{ placed: Placement[] }> {
     let freeTech = findFreeTechnician(slot);
     while (freeTech) {
       const waitIndex = fakeDb.waiting.findIndex(
-        (w) => w.preferred_slot === slot
+        (w) => w.preferred_slot === slot || w.preferred_slot === null
       );
       if (waitIndex === -1) break;
       const candidate = fakeDb.waiting.splice(waitIndex, 1)[0];

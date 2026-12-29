@@ -1,5 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import type { Visit } from "../api.ts";
+import {
+  getSpeechRecognitionCtor,
+  recognitionErrorMessage,
+  speakText,
+  stopSpeaking,
+} from "../voice.ts";
+import type { SpeechRecognitionLike } from "../voice.ts";
 
 export interface TranscriptEntry {
   id: number;
@@ -89,12 +96,87 @@ export default function CallPanel({
 }: CallPanelProps) {
   const [language, setLanguage] = useState<"en" | "hi">("en");
   const [replyText, setReplyText] = useState("");
-  const [micNote, setMicNote] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [readAloud, setReadAloud] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
+  const [hindiVoiceNotice, setHindiVoiceNotice] = useState(false);
+
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const warnedNoHindiRef = useRef(false);
+  const lastSpokenIdRef = useRef<number>(0);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [activeCall?.transcript.length, isReplying]);
+
+  // Auto-select language when a new call starts, stop previous speech and mic.
+  useEffect(() => {
+    stopSpeaking();
+    if (recognitionRef.current) {
+      recognitionRef.current.abort();
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
+    setVoiceMessage(null);
+    lastSpokenIdRef.current = 0;
+
+    if (!activeCall) return;
+    const visit = visits.find((v) => v.id === activeCall.visitId);
+    if (visit) {
+      setLanguage(visit.language === "hi" ? "hi" : "en");
+    }
+  }, [activeCall?.threadId]);
+
+  // Read each newly arrived agent message aloud when enabled.
+  useEffect(() => {
+    if (!activeCall) return;
+    const agentMessages = activeCall.transcript.filter(
+      (entry) => entry.speaker === "agent"
+    );
+    const latest = agentMessages[agentMessages.length - 1];
+    if (!latest) return;
+
+    if (!readAloud) {
+      lastSpokenIdRef.current = latest.id;
+      return;
+    }
+    if (latest.id <= lastSpokenIdRef.current) return;
+    lastSpokenIdRef.current = latest.id;
+
+    const msgLang: "hi-IN" | "en-IN" = containsDevanagari(latest.text)
+      ? "hi-IN"
+      : "en-IN";
+    speakText(
+      latest.text,
+      msgLang,
+      () => {
+        if (!warnedNoHindiRef.current) {
+          warnedNoHindiRef.current = true;
+          setHindiVoiceNotice(true);
+        }
+      },
+      () => {
+        setVoiceMessage("Read aloud is not supported in this browser.");
+      }
+    );
+  }, [activeCall?.transcript.length, readAloud]);
+
+  // Stop speech/recognition when call ends or component unmounts.
+  useEffect(() => {
+    if (activeCall?.done && recognitionRef.current) {
+      recognitionRef.current.abort();
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
+  }, [activeCall?.done]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      recognitionRef.current?.abort();
+    };
+  }, []);
 
   const busy = startingVisitId !== null || isReplying;
   const callEnded = activeCall?.done === true;
@@ -115,8 +197,71 @@ export default function CallPanel({
     setReplyText("");
   }
 
+  function handleReadAloudToggle() {
+    setReadAloud((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopSpeaking();
+      }
+      return next;
+    });
+  }
+
   function handleMicClick() {
-    setMicNote(true);
+    if (isListening) {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+      setIsListening(false);
+      return;
+    }
+
+    stopSpeaking();
+    setVoiceMessage(null);
+
+    const RecognitionCtor = getSpeechRecognitionCtor();
+    if (!RecognitionCtor) {
+      setVoiceMessage("Voice input works in Chrome. You can type instead.");
+      return;
+    }
+
+    const recognition = new RecognitionCtor();
+    recognition.lang = language === "hi" ? "hi-IN" : "en-IN";
+    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
+      if (!transcript) {
+        setVoiceMessage("Nothing was heard. Try speaking again, or type instead.");
+        return;
+      }
+      setReplyText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+    };
+
+    recognition.onerror = (event) => {
+      const msg = recognitionErrorMessage(event.error);
+      if (msg) {
+        setVoiceMessage(msg);
+      }
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setVoiceMessage("Voice input could not start. You can type instead.");
+    }
   }
 
   return (
@@ -128,38 +273,58 @@ export default function CallPanel({
         <h2 id="call-heading" className="text-[20px] font-semibold leading-tight text-ink">
           Call
         </h2>
-        <div
-          role="group"
-          aria-label="Reply language"
-          className="flex rounded-md border border-line bg-canvas p-0.5"
-        >
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setLanguage("en")}
-            aria-pressed={language === "en"}
-            className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
-              language === "en"
-                ? "bg-surface text-ink shadow-xs"
-                : "text-muted hover:text-ink"
+            aria-pressed={readAloud}
+            onClick={handleReadAloudToggle}
+            className={`min-h-[44px] rounded-md border px-3 text-[14px] font-semibold transition-colors ${
+              readAloud
+                ? "border-action bg-action text-white"
+                : "border-line bg-canvas text-ink hover:bg-line/40"
             }`}
           >
-            English
+            {readAloud ? "Read aloud: On" : "Read aloud"}
           </button>
-          <button
-            type="button"
-            lang="hi"
-            onClick={() => setLanguage("hi")}
-            aria-pressed={language === "hi"}
-            className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
-              language === "hi"
-                ? "bg-surface text-ink shadow-xs"
-                : "text-muted hover:text-ink"
-            }`}
+          <div
+            role="group"
+            aria-label="Reply language"
+            className="flex rounded-md border border-line bg-canvas p-0.5"
           >
-            हिन्दी
-          </button>
+            <button
+              type="button"
+              onClick={() => setLanguage("en")}
+              aria-pressed={language === "en"}
+              className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
+                language === "en"
+                  ? "bg-surface text-ink shadow-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              lang="hi"
+              onClick={() => setLanguage("hi")}
+              aria-pressed={language === "hi"}
+              className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
+                language === "hi"
+                  ? "bg-surface text-ink shadow-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              हिन्दी
+            </button>
+          </div>
         </div>
       </div>
+
+      {hindiVoiceNotice && (
+        <p role="status" className="text-[14px] text-muted">
+          This computer has no Hindi voice. You can continue with text.
+        </p>
+      )}
 
       {/* Customer list */}
       <div>
@@ -197,7 +362,7 @@ export default function CallPanel({
                   type="button"
                   disabled={visit.do_not_call || busy}
                   onClick={() => {
-                    setMicNote(false);
+                    setVoiceMessage(null);
                     onStartCall(visit);
                   }}
                   className="min-h-[44px] shrink-0 rounded-md bg-action px-3 text-[14px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
@@ -340,15 +505,20 @@ export default function CallPanel({
               type="button"
               onClick={handleMicClick}
               disabled={busy || callEnded}
-              aria-label="Voice input"
-              className="min-h-[44px] shrink-0 rounded-md border border-line bg-surface px-3 text-[14px] font-semibold text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+              aria-pressed={isListening}
+              aria-label={isListening ? "Stop listening" : "Voice input"}
+              className={`min-h-[44px] shrink-0 rounded-md border px-3 text-[14px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                isListening
+                  ? "border-urgent-ink bg-urgent-bg text-urgent-ink"
+                  : "border-line bg-surface text-ink hover:bg-canvas"
+              }`}
             >
-              Mic
+              {isListening ? "Listening..." : "Mic"}
             </button>
           </div>
-          {micNote && (
-            <p className="text-[14px] text-muted">
-              Voice input works in Chrome. You can type instead.
+          {voiceMessage && (
+            <p role="alert" className="text-[14px] text-held-ink">
+              {voiceMessage}
             </p>
           )}
           <button

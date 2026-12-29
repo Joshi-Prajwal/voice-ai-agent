@@ -401,9 +401,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Below 900px: stack Call -> Needs a person -> Schedule. At 900px+: Call left, Schedule + Needs a person right. */}
+        {/* Below 900px: stack Call -> Needs a person -> Schedule. At 900px+: Call left, right column keeps Schedule and Needs a person tight. */}
         <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[380px_minmax(0,1fr)] min-[900px]:items-start">
-          <div className="order-1 min-[900px]:col-start-1 min-[900px]:row-start-1 min-[900px]:row-span-2">
+          <div className="order-1 min-[900px]:order-none">
             <CallPanel
               visits={visits}
               activeCall={activeCall}
@@ -417,28 +417,30 @@ export default function App() {
             />
           </div>
 
-          <div className="order-3 min-w-0 min-[900px]:col-start-2 min-[900px]:row-start-1">
-            {isInitialLoad ? (
-              <section className="rounded-lg border border-line bg-surface p-6 text-[16px] text-muted">
-                Loading tomorrow&apos;s schedule...
-              </section>
-            ) : (
-              <ScheduleBoard
-                schedule={schedule}
-                humanCases={humanCases}
-                waiting={waiting}
-                changedKeys={changedKeys}
-              />
-            )}
-          </div>
+          <div className="contents min-[900px]:flex min-[900px]:min-w-0 min-[900px]:flex-col min-[900px]:gap-5">
+            <div className="order-3 min-w-0 min-[900px]:order-none">
+              {isInitialLoad ? (
+                <section className="rounded-lg border border-line bg-surface p-6 text-[16px] text-muted">
+                  Loading tomorrow&apos;s schedule...
+                </section>
+              ) : (
+                <ScheduleBoard
+                  schedule={schedule}
+                  humanCases={humanCases}
+                  waiting={waiting}
+                  changedKeys={changedKeys}
+                />
+              )}
+            </div>
 
-          <div className="order-2 min-w-0 min-[900px]:col-start-2 min-[900px]:row-start-2">
-            <HumanQueue
-              cases={humanCases}
-              freeSlots={freeSlots}
-              resolvingId={resolvingId}
-              onResolve={handleResolve}
-            />
+            <div className="order-2 min-w-0 min-[900px]:order-none">
+              <HumanQueue
+                cases={humanCases}
+                freeSlots={freeSlots}
+                resolvingId={resolvingId}
+                onResolve={handleResolve}
+              />
+            </div>
           </div>
         </div>
       </main>
