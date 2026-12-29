@@ -5,6 +5,7 @@ from datetime import date
 from app.agents.detail import missing_detail
 from app.db import mongo, postgres
 from app.graph.state import GraphState, handoff
+from app.schemas import Placement
 from app.services.messages import customer_message, transcript_turn
 
 
@@ -95,7 +96,13 @@ def finish_call(state: GraphState) -> dict:
     # A saved keypad attempt alone does not mean the customer has finished choosing a time.
     if any(row.status == "booked" for row in postgres.get_schedule(visit_date)):
         return {}
-    for placement in postgres.fill_waitlist(visit_date):
-        reason = f"Filled from waiting list: {placement.customer_name}, waiting longest for {placement.slot_id}."
-        mongo.save_decision(state["thread_id"], placement.visit_id, "decision", "fill_waitlist", reason, False, "normal")
+    place_waiting_customers(visit_date, state["thread_id"])
     return {}
+
+
+def place_waiting_customers(visit_date: date, thread_id: str) -> list[Placement]:
+    placements = postgres.fill_waitlist(visit_date)
+    for placement in placements:
+        reason = f"Filled from waiting list: {placement.customer_name}, waiting longest for {placement.slot_id}."
+        mongo.save_decision(thread_id, placement.visit_id, "decision", "fill_waitlist", reason, False, "normal")
+    return placements

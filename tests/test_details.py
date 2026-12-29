@@ -1,6 +1,7 @@
 """Verify detail-agent routes without calling Gemini."""
 
 import json
+from datetime import date
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
@@ -94,7 +95,9 @@ def test_do_not_call_hands_off_before_a_failing_model(detail_call, phrase):
 def test_gas_has_separate_safety_advice(detail_call):
     graph, config, state, model = detail_call()
     state = text(graph, config, state, "There is a gas smell from my gas stove")
-    assert "do not touch switches or plugs" in state["transcript"][-1]["text"]
+    warning, handoff = state["transcript"][-2:]
+    assert "do not touch switches or plugs" in warning["text"]
+    assert handoff["text"] == "Our team will review your visit."
     assert _pause(state)["type"] == "human_review"
     assert model.calls == [] and mongo.open_human_cases()[0].priority == "high"
 
@@ -156,6 +159,16 @@ def test_second_vague_time_hands_off_and_first_only_offers_matching_slots(logs, 
     state = text(graph, config, state, "Sometime in the afternoon")
     assert model.calls[-1]["offered_slots"] == ["14-16", "16-18"]
     assert state["vague_count"] == 2 and _pause(state)["type"] == "human_review"
+
+
+def test_vague_time_offers_the_current_slot_even_when_every_slot_is_full(detail_call):
+    graph, config, state, _ = detail_call(reply(slot_clarity="vague"), visit_id=3)
+    visit_date = date.fromisoformat(state["visit_date"])
+    assert len(postgres.fill_waitlist(visit_date)) == 2
+    assert postgres.free_slots(visit_date) == []
+    state = text(graph, config, state, "Come sometime after lunch, maybe")
+    assert _pause(state)["message"] == "Would 14-16 suit you?"
+    assert state["offered_slots"] == ["14-16"] and _schedule(3) == ("booked", "14-16")
 
 
 def test_unclear_asks_once_in_simpler_words_then_hands_off(detail_call):

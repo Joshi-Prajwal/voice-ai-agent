@@ -96,7 +96,7 @@ def _danger_handoff(state: GraphState, hazard: str) -> dict:
     reason = "Possible gas leak reported; needs an urgent human call." if gas else (
         "Appliance danger reported; needs an urgent human call."
     )
-    return {**handoff(reason, "detail", priority="high", message_sent=True),
+    return {**handoff(reason, "detail", priority="high", message_sent=not gas),
             "transcript": [transcript_turn("agent", text)]}
 
 
@@ -128,9 +128,8 @@ def _vague_time(state: GraphState, reply: str) -> dict:
     if count >= 2:
         return {"vague_count": count, **handoff("Time still unclear after one follow-up.", "detail")}
 
-    available = postgres.free_slots(date.fromisoformat(state["visit_date"]))
-    if not available:
-        return {"vague_count": count, **handoff("No open slots are available for tomorrow.", "detail")}
+    free = postgres.free_slots(date.fromisoformat(state["visit_date"]))
+    available = sorted(set(free + ([state["current_slot"]] if state["current_slot"] else [])))
     reply = reply.casefold()
     if any(phrase in reply for phrase in ("after lunch", "afternoon", "dopahar", "दोपहर")):
         available = [slot for slot in available if slot in ("14-16", "16-18")]
@@ -138,6 +137,8 @@ def _vague_time(state: GraphState, reply: str) -> dict:
         available = [slot for slot in available if slot in ("09-11", "11-13")]
     elif any(phrase in reply for phrase in ("evening", "shaam", "शाम")):
         available = [slot for slot in available if slot == "16-18"]
+    if not available and not free:
+        return {"vague_count": count, **handoff("No open slots are available for tomorrow.", "detail")}
     return {"vague_count": count, "offered_slots": available, "needs_new_time": True, "detail_result": "ask",
             "prompt": "offer_slots" if available else "no_matching_slots"}
 

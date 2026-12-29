@@ -16,6 +16,8 @@ _MAX_ATTEMPTS = 3  # The Google SDK counts the initial request as one attempt.
 
 
 class _SimulatedChatModel(BaseChatModel):
+    attempts: int = _MAX_ATTEMPTS
+
     @property
     def _llm_type(self) -> str:
         return "gemini-simulated-failure"
@@ -24,6 +26,11 @@ class _SimulatedChatModel(BaseChatModel):
         # Let structured-output setup succeed so the model run itself is traced as an error.
         return self
 
+    def with_structured_output(self, schema, **kwargs):
+        return super().with_structured_output(schema, **kwargs).with_retry(
+            retry_if_exception_type=(RuntimeError,), wait_exponential_jitter=False, stop_after_attempt=self.attempts,
+        )
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         raise RuntimeError("Gemini chat failure simulated by SIMULATE_LLM_FAILURE.")
 
@@ -31,7 +38,7 @@ class _SimulatedChatModel(BaseChatModel):
 def _chat_model(max_attempts: int = _MAX_ATTEMPTS) -> BaseChatModel:
     load_dotenv(_ENV_FILE)
     if os.getenv("SIMULATE_LLM_FAILURE", "").strip().lower() == "true":
-        return _SimulatedChatModel()
+        return _SimulatedChatModel(attempts=max_attempts)
     return ChatGoogleGenerativeAI(
         model=os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite",
         vertexai=False,

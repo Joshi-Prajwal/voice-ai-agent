@@ -142,7 +142,7 @@ def test_simulated_llm_failure_is_reported_as_a_model_error(fakes, monkeypatch, 
     model = llm.get_chat_model()
     with pytest.raises(RuntimeError, match="SIMULATE_LLM_FAILURE"):
         model.with_structured_output(RagAnswer).invoke("Test error trace", config={"callbacks": [handler]})
-    assert len(handler.errors) == 1
+    assert len(handler.errors) == 3
     assert rag.answer_question("What is the visit charge?", "en") == rag._unavailable("en")
     assert "RAG could not answer (RuntimeError)" in caplog.text
 

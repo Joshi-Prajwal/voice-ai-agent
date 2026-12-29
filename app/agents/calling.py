@@ -1,14 +1,13 @@
 """Calling nodes for the keypad menu and human review."""
 
-from datetime import datetime, timedelta
 from typing import Literal, Self
-from zoneinfo import ZoneInfo
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 from pydantic import model_validator
 
 from app.db import mongo, postgres
+from app.config import tomorrow
 from app.graph.state import GraphState
 from app.schemas import CallInputRequest, HumanResolveRequest
 from app.services.messages import customer_message, transcript_turn
@@ -36,14 +35,14 @@ class _KeyInput(CallInputRequest):
 
 def start_call(state: GraphState, config: RunnableConfig) -> dict:
     visit = postgres.get_visit(state["visit_id"])
-    tomorrow = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
-    booking = next((row for row in postgres.get_schedule(tomorrow) if row.visit_id == visit.id), None)
+    visit_date = tomorrow()
+    booking = next((row for row in postgres.get_schedule(visit_date) if row.visit_id == visit.id), None)
     return {
         "thread_id": config["configurable"]["thread_id"],
         "customer_name": visit.customer_name,
         "language": visit.language,
         "current_slot": booking.slot_id if booking else None,
-        "visit_date": tomorrow.isoformat(),
+        "visit_date": visit_date.isoformat(),
         "last_input": None,
         "menu_choice": None,
         "no_answer_count": 0,

@@ -1,16 +1,14 @@
 """PostgreSQL operations for visits, bookings, and the waiting list."""
 
-import os
 from datetime import date
-from pathlib import Path
 from typing import get_args
 
 import psycopg
-from dotenv import load_dotenv
 from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
+from app.config import postgres_options
 from app.schemas import BookingResult, CallOutcome, Placement, ScheduleRow, ScheduleStatus, Slot, Visit, WaitingCustomer
 
 
@@ -19,15 +17,7 @@ _VISIT_FIELDS = {"appliance", "problem", "landmark", "status", "requested_date"}
 
 
 def connect() -> psycopg.Connection:
-    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-    return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST") or "127.0.0.1",
-        port=os.getenv("POSTGRES_PORT") or "5433",
-        dbname=os.getenv("POSTGRES_DB") or "voice_ai",
-        user=os.getenv("POSTGRES_USER") or "voice_ai",
-        password=os.getenv("POSTGRES_PASSWORD") or "voice_ai_dev",
-        connect_timeout=5,
-    )
+    return psycopg.connect(**postgres_options())
 
 
 def get_visit(visit_id: int) -> Visit:
@@ -43,6 +33,17 @@ def get_visit(visit_id: int) -> Visit:
     if row is None:
         raise KeyError(visit_id)
     return Visit.model_validate(row)
+
+
+def list_visits() -> list[Visit]:
+    with connect() as connection, connection.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT v.*, c.name AS customer_name, c.phone, c.language, c.do_not_call
+            FROM visits v JOIN customers c ON c.id = v.customer_id ORDER BY v.id
+            """
+        ).fetchall()
+    return [Visit.model_validate(row) for row in rows]
 
 
 def save_call_response(
