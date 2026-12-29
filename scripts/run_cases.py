@@ -175,7 +175,8 @@ def changed_mind(client, case, logs):
 
 def vague_time(client, case, logs):
     call = Call(client, case)
-    call.send("key", "3")
+    start = call.send("key", "3")
+    assert start["expects"] == "text" and "What day or time" in start["message"], "Key 3 did not ask for the time first."
     sentence = "Come sometime after lunch, maybe"
     first = call.send("text", sentence)
     assert first["expects"] == "text" and "14-16 or 16-18" in first["message"], "Afternoon slots were not offered."
@@ -190,16 +191,22 @@ def vague_time(client, case, logs):
 
 def full_slot(client, case, logs):
     call = Call(client, case)
-    call.send("key", "3")
-    call.send("text", "The washing machine is not draining. My house is near the library.")
+    start = call.send("key", "3")
+    assert start["expects"] == "text" and "What day or time" in start["message"], "Key 3 did not ask for the time first."
     before = next(row for row in postgres.get_schedule(tomorrow()) if row.visit_id == call.visit_id)
     full = call.send("text", "09-11 please")
     after = next(row for row in postgres.get_schedule(tomorrow()) if row.visit_id == call.visit_id)
     assert before == after and call.saved() == ("booked", "booked", "11-13"), "The original booking changed after a full choice."
     assert full["expects"] == "text" and "09-11 is full" in full["message"] and "14-16 or 16-18" in full["message"], "Free slots were not offered."
-    accepted = call.send("text", "14-16 works for me.")
+    problem = call.send("text", "14-16 works for me.")
+    assert problem["expects"] == "text" and "What is the problem" in problem["message"], "The problem was not asked after the time."
+    landmark = call.send("text", "The washing machine is not draining.")
+    assert landmark["expects"] == "text" and "nearby landmark" in landmark["message"], "The landmark was not asked after the problem."
+    assert call.saved() == ("booked", "booked", "11-13"), "The original booking changed before the details were collected."
+    accepted = call.send("text", "My house is near the library.")
     assert accepted["done"] and accepted["outcome"] == "confirmed", "The free choice was not confirmed."
     assert call.saved() == ("confirmed", "confirmed", "14-16"), "The booking was not moved to the selected free slot."
+    assert postgres.get_visit(call.visit_id).appliance == "Washing machine", "The booked appliance label changed."
 
 
 def burning_smell(client, case, logs):

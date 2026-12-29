@@ -20,8 +20,10 @@ def _slot(slot):
 
 
 def test_full_slot_preserves_booking_then_moves_to_a_free_slot(logs, detail_call):
-    graph, config, state, _ = detail_call(_known_details(), _slot("09-11"), _slot("14-16"), key="3")
-    state = text(graph, config, state, "Not cooling. Near the library.")
+    graph, config, state, _ = detail_call(
+        _slot("09-11"), _slot("14-16"), reply(problem="Not cooling"), reply(landmark="Near the library"), key="3",
+    )
+    assert _pause(state)["message"] == "What day or time works for you instead?"
     original = _schedule(2)
     state = text(graph, config, state, "09-11 please")
     assert _pause(state)["message"] == "09-11 is full. Would 14-16 or 16-18 suit you?"
@@ -30,6 +32,11 @@ def test_full_slot_preserves_booking_then_moves_to_a_free_slot(logs, detail_call
     print(f"3. Full 09-11: offered {state['offered_slots']}; original booking remained {original}.")
 
     state = text(graph, config, state, "14-16 works")
+    assert _pause(state)["message"] == "What is the problem with the appliance?"
+    state = text(graph, config, state, "Not cooling")
+    assert _pause(state)["message"] == "What is a nearby landmark?"
+    assert _schedule(2) == original
+    state = text(graph, config, state, "Near the library")
     assert state["outcome"] == "confirmed" and _schedule(2) == ("confirmed", "14-16")
     assert "14-16" in state["transcript"][-1]["text"]
     assert postgres.get_visit(2).problem == "Not cooling" and postgres.get_visit(2).landmark == "Near the library"

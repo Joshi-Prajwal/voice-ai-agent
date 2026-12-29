@@ -87,6 +87,8 @@ On macOS and Linux, use `.venv/bin/python` in place of the Windows Python path.
 
 The [flow diagram](docs/FLOW.md) shows where the call pauses for a customer or staff reply. Gemini reads English, Hindi, or Hinglish and extracts structured details. It also drafts service answers from the retrieved FAQ or price list. The Python code applies retry and safety rules, validates the extracted time, and checks availability before keeping, moving, or releasing a slot. A person can resolve a handoff from the queue.
 
+Key 1 asks for the problem, landmark, and then time. Key 3 asks for a new day or time before the problem and landmark. Saved appliance, problem, and landmark details use English. The booking keeps its existing appliance label when the customer describes the same type.
+
 ## Why two databases
 
 | Database | Data and reason |
@@ -105,18 +107,18 @@ Retrieval-augmented generation (RAG) splits the [FAQ](data/faq.md) and [price li
 
 ## Eight cases
 
-The [generated test report](docs/TEST_RESULTS.md) records the inputs, outcomes, and model attempts.
+The [generated test report](docs/TEST_RESULTS.md) records the inputs, outcomes, and model attempts. The results below are from its run with the real model on 30 December 2026.
 
-| Case | Expected behavior |
-| --- | --- |
-| Wrong key | Repeat the menu, then hand off after three wrong keys. |
-| No answer | Retry once, then hand off and hold the slot. |
-| Changed mind | Ask for a new time after the customer says they will be out. Keep the existing booking while checking. |
-| Vague time | Ask for a specific slot before updating the booking. |
-| Full slot | Offer available times while keeping the original slot. |
-| Burning smell | Alert staff with an urgent case and hold the slot. |
-| Repair cost | Refer an unsupported estimate to staff. |
-| Do not call | Save the preference and block future calls. |
+| Case | Expected behavior | Result |
+| --- | --- | --- |
+| Wrong key | Repeat the menu, then hand off after three wrong keys. | PASS |
+| No answer | Retry once, then hand off and hold the slot. | PASS |
+| Changed mind | Ask for a new time after the customer says they will be out. Keep the existing booking while checking. | PASS |
+| Vague time | Ask for a specific slot before updating the booking. | PASS |
+| Full slot | Offer available times while keeping the original slot. | PASS |
+| Burning smell | Alert staff with an urgent case and hold the slot. | PASS |
+| Repair cost | Refer an unsupported estimate to staff. | PASS |
+| Do not call | Save the preference and block future calls. | PASS |
 
 ## LangSmith traces
 

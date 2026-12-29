@@ -141,6 +141,20 @@ def test_known_question_answers_and_repeats_the_missing_question(detail_call, mo
     assert _schedule(2) == ("booked", "11-13")
 
 
+def test_service_question_uses_the_customers_words(logs, detail_call, monkeypatch):
+    question = "Visit charge kitna hai?"
+    graph, config, state, _ = detail_call(reply(intent="question", question="What is the visit charge?", language="hinglish"))
+
+    def answer(received, language):
+        assert received == question
+        return RagAnswer(answer_found=True, answer="The visit charge is ₹150.", source="price_list.md")
+
+    monkeypatch.setattr(rag, "answer_question", answer)
+    state = text(graph, config, state, question)
+    assert state["details"]["question"] == question
+    assert logs.extractions.find_one({})["extracted"]["question"] == question
+
+
 @pytest.mark.parametrize(("key", "visit_status", "slot_status"), [("1", "confirmed", "confirmed"), ("3", "needs_human", "held")])
 def test_unknown_question_hands_off_with_the_correct_booking_status(detail_call, monkeypatch, key, visit_status, slot_status):
     graph, config, state, _ = detail_call(reply(intent="question", question="How much will the repair cost?"), key=key)
@@ -152,7 +166,8 @@ def test_unknown_question_hands_off_with_the_correct_booking_status(detail_call,
 
 
 def test_second_vague_time_hands_off_and_first_only_offers_matching_slots(logs, detail_call):
-    graph, config, state, model = detail_call(reply(slot_clarity="vague"), reply(slot_clarity="vague"))
+    graph, config, state, model = detail_call(reply(slot_clarity="vague"), reply(slot_clarity="vague"), key="3")
+    assert _pause(state)["message"] == "What day or time works for you instead?"
     state = text(graph, config, state, "Come sometime after lunch, maybe")
     assert "14-16 or 16-18" in _pause(state)["message"] and state["offered_slots"] == ["14-16", "16-18"]
     assert logs.extractions.find_one({})["extracted"]["preferred_slot"] is None
@@ -190,10 +205,11 @@ def test_ninth_customer_reply_hands_off_without_calling_model(detail_call, monke
 
 def test_complete_hindi_confirmation_persists_transcript_and_final_rows(logs, detail_call):
     graph, config, state, model = detail_call(
-        reply(appliance="फ्रिज", problem="ठंडक नहीं हो रही है", language="hi"),
-        reply(landmark="शिव मंदिर के पास", language="hi"),
+        reply(appliance="refrigerator", problem="not cooling", language="hi"),
+        reply(landmark="near Shiv temple", language="hi"),
         reply(preferred_slot="09-11", slot_clarity="exact", language="hi"), visit_id=1,
     )
+    assert "क्या समस्या है?" in _pause(state)["message"]
     state = text(graph, config, state, "मेरे फ्रिज में ठंडक नहीं हो रही है।")
     assert "पहचान वाली जगह" in _pause(state)["message"]
     state = text(graph, config, state, "शिव मंदिर के पास।")
@@ -202,13 +218,46 @@ def test_complete_hindi_confirmation_persists_transcript_and_final_rows(logs, de
     assert model.calls[-1]["current_slot"] == "09-11" and model.calls[-1]["last_question"].startswith("आपकी विज़िट")
     assert state["outcome"] == "confirmed" and not state.get("__interrupt__")
     visit = postgres.get_visit(1)
-    assert (visit.problem, visit.landmark, visit.status) == ("ठंडक नहीं हो रही है", "शिव मंदिर के पास", "confirmed")
+    assert (visit.appliance, visit.problem, visit.landmark, visit.status) == (
+        "Refrigerator", "not cooling", "near Shiv temple", "confirmed",
+    )
     assert _schedule(1) == ("confirmed", "09-11")
     transcript = logs.transcripts.find_one({"thread_id": state["thread_id"]})["turns"]
     assert transcript == state["transcript"]
     assert logs.extractions.count_documents({"thread_id": state["thread_id"]}) == 3
+    extraction = logs.extractions.find_one({"thread_id": state["thread_id"], "extracted.appliance": "refrigerator"})
+    assert extraction["extracted"]["problem"] == "not cooling"
     print("5. Hindi confirmation transcript:")
     for turn in transcript:
         print(f"{turn['speaker']} | {turn['text']}")
     print(f"Visit {visit.id}: status={visit.status}, appliance={visit.appliance}, problem={visit.problem}, landmark={visit.landmark}")
     print(f"Schedule: status={_schedule(1)[0]}, slot={_schedule(1)[1]}, reason={state['decision_reason']}")
+
+
+@pytest.mark.parametrize(("appliance", "expected"), [
+    ("fridge", "Refrigerator"),
+    ("फ्रिज", "Refrigerator"),
+    ("microwave", "microwave"),
+])
+def test_only_a_different_appliance_replaces_the_booked_type(detail_call, appliance, expected):
+    graph, config, state, _ = detail_call(reply(appliance=appliance, problem="not heating"), visit_id=1)
+    state = text(graph, config, state, f"{appliance} is not heating")
+    assert state["details"]["appliance"] == expected
+    assert postgres.get_visit(1).appliance == expected
+
+
+def test_reschedule_still_asks_for_time_if_first_reply_only_gives_details(detail_call):
+    graph, config, state, _ = detail_call(
+        reply(problem="not draining"),
+        reply(preferred_slot="14-16", slot_clarity="exact"),
+        reply(landmark="near the library"),
+        key="3",
+    )
+    time_question = "What day or time works for you instead?"
+    assert _pause(state)["message"] == time_question
+    state = text(graph, config, state, "It is not draining")
+    assert _pause(state)["message"] == time_question
+    state = text(graph, config, state, "14-16 works")
+    assert _pause(state)["message"] == "What is a nearby landmark?"
+    state = text(graph, config, state, "Near the library")
+    assert state["outcome"] == "confirmed" and _schedule(2) == ("confirmed", "14-16")

@@ -1,9 +1,9 @@
 # Live call test results
 
-- Run time: `2026-12-30T04:25:27+05:30`
+- Run time: `2026-12-30T05:11:08+05:30`
 - Model: `gemini-3.5-flash-lite`
 - Command: `.\.venv\Scripts\python.exe -X utf8 -m scripts.run_cases`
-- Gemini request attempts: 10
+- Gemini request attempts: 12
 
 | Case | Scenario | Result |
 | --- | --- | --- |
@@ -93,7 +93,7 @@
 **Agent replies**
 
 - Press 1 to confirm tomorrow's visit, 2 to cancel, 3 to reschedule.
-- What is the problem with the appliance?
+- What day or time works for you instead?
 - Would 14-16 or 16-18 suit you?
 - Our team will review your visit.
 
@@ -110,20 +110,23 @@
 **Customer input**
 
 - 3
-- The washing machine is not draining. My house is near the library.
 - 09-11 please
 - 14-16 works for me.
+- The washing machine is not draining.
+- My house is near the library.
 
 **Agent replies**
 
 - Press 1 to confirm tomorrow's visit, 2 to cancel, 3 to reschedule.
-- What is the problem with the appliance?
 - What day or time works for you instead?
 - 09-11 is full. Would 14-16 or 16-18 suit you?
+- What is the problem with the appliance?
+- What is a nearby landmark?
 - Your visit is confirmed for 14-16.
 
 **Database result**
 
+- Visit 2 `booked`; slot `11-13` `booked`; do_not_call `False`.
 - Visit 2 `booked`; slot `11-13` `booked`; do_not_call `False`.
 - Visit 2 `confirmed`; slot `14-16` `confirmed`; do_not_call `False`.
 

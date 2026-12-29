@@ -90,7 +90,7 @@ def _assert_handoff(logs, result, visit_id, slot_id, reason):
     [
         ("1", 2, "confirm", "confirmed", "Thanks, a few quick questions. What is the problem?", "booked", "booked"),
         ("2", 1, "cancel", "cancelled", "आपकी विज़िट रद्द कर दी गई है।", "cancelled", "released"),
-        ("3", 2, "reschedule", "reschedule", "What is the problem with the appliance?", "booked", "booked"),
+        ("3", 2, "reschedule", "reschedule", "What day or time works for you instead?", "booked", "booked"),
     ],
 )
 def test_menu_keys(logs, key, visit_id, choice, response, message, visit_status, schedule_status):

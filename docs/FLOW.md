@@ -53,7 +53,7 @@ flowchart TD
     Apply -->|"Resolved"| Finish
 ```
 
-The box for asking and listening groups separate nodes. After RAG answers a question, the graph goes directly back to `listen_text` and repeats the pending question.
+The box for asking and listening groups separate nodes. Key 1 asks for the problem, landmark, then time. Key 3 asks for a new day or time before the problem and landmark. A full or vague time gets an immediate follow-up. After RAG answers a question, the graph goes directly back to `listen_text` and repeats the pending question.
 
 | Node | What it does | File |
 | --- | --- | --- |
