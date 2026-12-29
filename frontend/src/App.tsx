@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  SLOTS,
+  TECHNICIANS,
+  USE_FAKE,
+  closeDay,
+  getHumanCases,
+  getSchedule,
+  getVisits,
+  getWaitingCustomers,
+  resetDemo,
+  resolveHumanCase,
+  sendCallInput,
+  startCall,
+} from "./api.ts";
+import type {
+  HumanCase,
+  ScheduleRow,
+  Slot,
+  Visit,
+  WaitingCustomer,
+} from "./api.ts";
+import CallPanel from "./components/CallPanel.tsx";
+import type { ActiveCall } from "./components/CallPanel.tsx";
+import HumanQueue from "./components/HumanQueue.tsx";
+import ScheduleBoard from "./components/ScheduleBoard.tsx";
+
+function formatTomorrowHeading(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const formatted = new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "long",
+    timeZone: "Asia/Kolkata",
+  }).format(tomorrow);
+  return `Tomorrow, ${formatted}`;
+}
+
+function snapshotSchedule(rows: ScheduleRow[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const row of rows) {
+    map.set(
+      `${row.technician_id}:${row.slot_id}`,
+      `${row.visit_id}|${row.status}|${row.reason ?? ""}`
+    );
+  }
+  return map;
+}
+
+export default function App() {
+  const [visits, setVisits] = useState<Visit[]>([]);
+  const [schedule, setSchedule] = useState<ScheduleRow[]>([]);
+  const [humanCases, setHumanCases] = useState<HumanCase[]>([]);
+  const [waiting, setWaiting] = useState<WaitingCustomer[]>([]);
+  const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+  const [startingVisitId, setStartingVisitId] = useState<number | null>(null);
+  const [isReplying, setIsReplying] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [isClosingDay, setIsClosingDay] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [isInitialLoad, setIsInitialLoad] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [changedKeys, setChangedKeys] = useState<Set<string>>(new Set());
+
+  const prevSnapshotRef = useRef<Map<string, string> | null>(null);
+  const entryIdRef = useRef(1);
+  const changeTimerRef = useRef<number | null>(null);
+
+  const loadAll = useCallback(async (highlightDiff = false) => {
+    const [nextVisits, nextSchedule, nextCases, nextWaiting] = await Promise.all(
+      [getVisits(), getSchedule(), getHumanCases(), getWaitingCustomers()]
+    );
+    const nextSnap = snapshotSchedule(nextSchedule);
+    if (highlightDiff && prevSnapshotRef.current) {
+      const changed = new Set<string>();
+      for (const [key, val] of nextSnap.entries()) {
+        if (prevSnapshotRef.current.get(key) !== val) {
+          changed.add(key);
+        }
+      }
+      for (const key of prevSnapshotRef.current.keys()) {
+        if (!nextSnap.has(key)) {
+          changed.add(key);
+        }
+      }
+      if (changed.size > 0) {
+        setChangedKeys(changed);
+        if (changeTimerRef.current !== null) {
+          window.clearTimeout(changeTimerRef.current);
+        }
+        changeTimerRef.current = window.setTimeout(() => {
+          setChangedKeys(new Set());
+        }, 650);
+      }
+    }
+    prevSnapshotRef.current = nextSnap;
+    setVisits(nextVisits);
+    setSchedule(nextSchedule);
+    setHumanCases(nextCases);
+    setWaiting(nextWaiting);
+  }, []);
+
+  useEffect(() => {
+    loadAll(false)
+      .catch((err: unknown) => {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Could not reach the server. Check that it is running, then try again."
+        );
+      })
+      .finally(() => {
+        setIsInitialLoad(false);
+      });
+    return () => {
+      if (changeTimerRef.current !== null) {
+        window.clearTimeout(changeTimerRef.current);
+      }
+    };
+  }, [loadAll]);
+
+  const freeSlots = useMemo<Slot[]>(() => {
+    return SLOTS.filter((slot) => {
+      const bookedCount = schedule.filter((row) => row.slot_id === slot).length;
+      return bookedCount < TECHNICIANS.length;
+    });
+  }, [schedule]);
+
+  const summary = useMemo(() => {
+    const totalCells = TECHNICIANS.length * SLOTS.length;
+    const confirmed = schedule.filter((r) => r.status === "confirmed").length;
+    const tentative = schedule.filter((r) => r.status === "tentative").length;
+    const free = Math.max(0, totalCells - schedule.length);
+    return { confirmed, needYou: humanCases.length, free, tentative };
+  }, [schedule, humanCases.length]);
+
+  async function handleStartCall(visit: Visit) {
+    setErrorMessage(null);
+    setStatusNote(null);
+    setStartingVisitId(visit.id);
+    try {
+      const reply = await startCall(visit.id);
+      setActiveCall({
+        threadId: reply.thread_id,
+        visitId: visit.id,
+        customerName: visit.customer_name,
+        expects: reply.expects,
+        lastInputMode: reply.expects === "text" ? "text" : "key",
+        done: reply.expects === null,
+        needsHuman: false,
+        outcome: null,
+        reason: null,
+        transcript: [
+          {
+            id: entryIdRef.current++,
+            speaker: "agent",
+            text: reply.message,
+            time: new Date().toISOString(),
+            lang: "en",
+          },
+        ],
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Could not reach the server. Check that it is running, then try again."
+      );
+    } finally {
+      setStartingVisitId(null);
+    }
+  }
+
+  async function submitInput(
+    type: "key" | "text" | "no_answer",
+    value: string | null,
+    displayText: string
+  ) {
+    if (!activeCall) return;
+    setErrorMessage(null);
+    setStatusNote(null);
+    setIsReplying(true);
+    const inputMode: "key" | "text" = type === "text" ? "text" : "key";
+
+    setActiveCall((prev) =>
+      prev
+        ? {
+            ...prev,
+            lastInputMode: inputMode,
+            transcript: [
+              ...prev.transcript,
+              {
+                id: entryIdRef.current++,
+                speaker: "customer",
+                text: displayText,
+                time: new Date().toISOString(),
+                lang: "en",
+              },
+            ],
+          }
+        : prev
+    );
+
+    try {
+      const reply = await sendCallInput(activeCall.threadId, { type, value });
+      if (reply.done) {
+        await loadAll(true);
+      }
+      setActiveCall((prev) =>
+        prev
+          ? {
+              ...prev,
+              expects: reply.expects,
+              lastInputMode: reply.expects ?? prev.lastInputMode,
+              done: reply.done,
+              needsHuman: reply.needs_human,
+              outcome: reply.outcome,
+              reason: reply.reason,
+              transcript: [
+                ...prev.transcript,
+                {
+                  id: entryIdRef.current++,
+                  speaker: "agent",
+                  text: reply.message,
+                  time: new Date().toISOString(),
+                  lang: "en",
+                },
+              ],
+            }
+          : prev
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Could not reach the server. Check that it is running, then try again."
+      );
+    } finally {
+      setIsReplying(false);
+    }
+  }
+
+  async function handleResolve(
+    threadId: string,
+    action: "keep" | "release" | "move",
+    slotId: Slot | null
+  ) {
+    setErrorMessage(null);
+    setStatusNote(null);
+    setResolvingId(threadId);
+    try {
+      await resolveHumanCase(threadId, { action, slot_id: slotId });
+      await loadAll(true);
+      if (action === "release") {
+        setStatusNote("Slot released. Close the day to fill it from the waiting list.");
+      } else if (action === "keep") {
+        setStatusNote("Slot kept and confirmed.");
+      } else if (slotId) {
+        setStatusNote(`Visit moved to ${slotId}.`);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Could not reach the server. Check that it is running, then try again."
+      );
+    } finally {
+      setResolvingId(null);
+    }
+  }
+
+  async function handleCloseDay() {
+    setErrorMessage(null);
+    setStatusNote(null);
+    setIsClosingDay(true);
+    try {
+      const result = await closeDay();
+      await loadAll(true);
+      if (result.placed.length === 0) {
+        setStatusNote("No waiting customers matched the open slots.");
+      } else {
+        const names = result.placed
+          .map((p) => `${p.customer_name} (${p.slot_id})`)
+          .join(", ");
+        setStatusNote(`Filled from waiting list: ${names}.`);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Could not reach the server. Check that it is running, then try again."
+      );
+    } finally {
+      setIsClosingDay(false);
+    }
+  }
+
+  async function handleReset() {
+    setErrorMessage(null);
+    setStatusNote(null);
+    setIsResetting(true);
+    try {
+      await resetDemo();
+      setActiveCall(null);
+      await loadAll(true);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Could not reach the server. Check that it is running, then try again."
+      );
+    } finally {
+      setIsResetting(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+            <h1 className="text-[28px] font-semibold leading-tight text-ink">
+              {formatTomorrowHeading()}
+            </h1>
+            <p className="flex flex-wrap gap-x-4 gap-y-1 text-[16px] text-muted">
+              <span>
+                <strong className="font-semibold text-confirmed-ink">
+                  {summary.confirmed}
+                </strong>{" "}
+                confirmed
+              </span>
+              <span>
+                <strong
+                  className={`font-semibold ${
+                    summary.needYou > 0 ? "text-urgent-ink" : "text-ink"
+                  }`}
+                >
+                  {summary.needYou}
+                </strong>{" "}
+                need you
+              </span>
+              <span>
+                <strong className="font-semibold text-ink">
+                  {summary.free}
+                </strong>{" "}
+                free
+              </span>
+              {summary.tentative > 0 && (
+                <span>
+                  <strong className="font-semibold text-tentative-ink">
+                    {summary.tentative}
+                  </strong>{" "}
+                  tentative
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {USE_FAKE && (
+              <span className="rounded-md border border-line bg-canvas px-2.5 py-1 text-[14px] text-muted">
+                Demo data
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={isClosingDay || isResetting}
+              onClick={handleCloseDay}
+              className="min-h-[44px] rounded-md bg-action px-4 text-[14px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isClosingDay ? "Filling..." : "Close day"}
+            </button>
+            <button
+              type="button"
+              disabled={isResetting || isClosingDay}
+              onClick={handleReset}
+              className="min-h-[44px] rounded-md border border-line bg-surface px-3.5 text-[14px] font-semibold text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Reset demo
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mb-4 rounded-md border border-urgent-ink/30 bg-urgent-bg px-4 py-3 text-[16px] text-urgent-ink"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        {statusNote && (
+          <div
+            role="status"
+            className="mb-4 rounded-md border border-confirmed-ink/30 bg-confirmed-bg px-4 py-3 text-[15px] text-confirmed-ink"
+          >
+            {statusNote}
+          </div>
+        )}
+
+        {/* Below 900px: stack Call -> Needs a person -> Schedule. At 900px+: Call left, Schedule + Needs a person right. */}
+        <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[380px_minmax(0,1fr)] min-[900px]:items-start">
+          <div className="order-1 min-[900px]:col-start-1 min-[900px]:row-start-1 min-[900px]:row-span-2">
+            <CallPanel
+              visits={visits}
+              activeCall={activeCall}
+              startingVisitId={startingVisitId}
+              isReplying={isReplying}
+              useFake={USE_FAKE}
+              onStartCall={handleStartCall}
+              onSendKey={(key) => submitInput("key", key, `Pressed ${key}`)}
+              onNoAnswer={() => submitInput("no_answer", null, "No answer")}
+              onSendText={(text) => submitInput("text", text, text)}
+            />
+          </div>
+
+          <div className="order-3 min-w-0 min-[900px]:col-start-2 min-[900px]:row-start-1">
+            {isInitialLoad ? (
+              <section className="rounded-lg border border-line bg-surface p-6 text-[16px] text-muted">
+                Loading tomorrow&apos;s schedule...
+              </section>
+            ) : (
+              <ScheduleBoard
+                schedule={schedule}
+                humanCases={humanCases}
+                waiting={waiting}
+                changedKeys={changedKeys}
+              />
+            )}
+          </div>
+
+          <div className="order-2 min-w-0 min-[900px]:col-start-2 min-[900px]:row-start-2">
+            <HumanQueue
+              cases={humanCases}
+              freeSlots={freeSlots}
+              resolvingId={resolvingId}
+              onResolve={handleResolve}
+            />
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

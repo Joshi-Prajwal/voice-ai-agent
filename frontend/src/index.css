@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Mukta", system-ui, -apple-system, sans-serif;
+
+  --color-canvas: #f3f6f8;
+  --color-surface: #ffffff;
+  --color-ink: #14212b;
+  --color-muted: #50616d;
+  --color-line: #d5dfe5;
+
+  --color-action: #0b5c7a;
+  --color-action-hover: #08475f;
+
+  --color-confirmed-ink: #17603d;
+  --color-confirmed-bg: #ddf3e6;
+
+  --color-held-ink: #7a4e00;
+  --color-held-bg: #fff0cc;
+
+  --color-urgent-ink: #9f1d16;
+  --color-urgent-bg: #fde3e0;
+
+  --color-tentative-ink: #4e3a8c;
+  --color-tentative-bg: #ece7fa;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-action);
+    outline-offset: 2px;
+  }
+}
+
+/* Single 300ms transition when a slot changes status or receives a waiting customer. */
+@keyframes slotSettle {
+  0% {
+    transform: translateY(-6px);
+    box-shadow: 0 0 0 3px var(--color-action);
+  }
+  100% {
+    transform: translateY(0);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.slot-changed {
+  animation: slotSettle 300ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot-changed {
+    animation: none;
+  }
+}
