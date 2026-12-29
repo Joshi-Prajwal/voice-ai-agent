@@ -1,7 +1,8 @@
 """Calling nodes for the keypad menu and human review."""
 
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
 from typing import Literal, Self
+from zoneinfo import ZoneInfo
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
@@ -9,8 +10,8 @@ from pydantic import model_validator
 
 from app.db import mongo, postgres
 from app.graph.state import GraphState
-from app.schemas import CallInputRequest, HumanResolveRequest, TranscriptTurn
-from app.services.messages import customer_message
+from app.schemas import CallInputRequest, HumanResolveRequest
+from app.services.messages import customer_message, transcript_turn
 
 
 _DO_NOT_CALL = "Customer asked not to be called."
@@ -33,39 +34,50 @@ class _KeyInput(CallInputRequest):
         return self
 
 
-def _agent_turn(text: str) -> dict:
-    return TranscriptTurn(speaker="agent", text=text, time=datetime.now(UTC).isoformat()).model_dump()
-
-
-def _save_transcript(state: GraphState, turns: list[dict]) -> None:
-    mongo.save_transcript(state["thread_id"], state["visit_id"], state["transcript"] + turns)
-
-
 def start_call(state: GraphState, config: RunnableConfig) -> dict:
     visit = postgres.get_visit(state["visit_id"])
+    tomorrow = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+    booking = next((row for row in postgres.get_schedule(tomorrow) if row.visit_id == visit.id), None)
     return {
         "thread_id": config["configurable"]["thread_id"],
         "customer_name": visit.customer_name,
+        "language": visit.language,
+        "current_slot": booking.slot_id if booking else None,
+        "visit_date": tomorrow.isoformat(),
         "last_input": None,
         "menu_choice": None,
         "no_answer_count": 0,
         "wrong_key_count": 0,
         "vague_count": 0,
         "transcript": [],
-        "details": {},
+        "details": visit.model_dump(include={"appliance", "problem", "landmark"}, exclude_none=True),
         "offered_slots": [],
         "outcome": None,
         "handoff_reason": _DO_NOT_CALL if visit.do_not_call else None,
         "decision_reason": None,
+        "last_question": None,
+        "question_kind": "problem",
+        "prompt": None,
+        "detail_result": "ask",
+        "reply_count": 0,
+        "unclear_count": 0,
+        "full_slot_count": 0,
+        "invalid_date_count": 0,
+        "needs_new_time": False,
+        "declined_slot": False,
+        "handoff_agent": "calling",
+        "handoff_priority": "normal",
+        "confirm_on_handoff": False,
+        "handoff_message_sent": False,
     }
 
 
 def play_menu(state: GraphState) -> dict:
-    language = postgres.get_visit(state["visit_id"]).language
+    language = state["language"]
     text = customer_message("menu", language)
     if state["outcome"] in ("wrong_key", "no_answer"):
         text = f"{customer_message(state['outcome'], language)} {text}"
-    return {"transcript": [_agent_turn(text)]}
+    return {"transcript": [transcript_turn("agent", text)]}
 
 
 def listen_key(state: GraphState) -> dict:
@@ -84,9 +96,7 @@ def handle_key(state: GraphState) -> dict:
 
     updates = {"menu_choice": menu_choice, "outcome": outcome}
     if key is not None:
-        updates["transcript"] = [
-            TranscriptTurn(speaker="customer", text=key, time=datetime.now(UTC).isoformat()).model_dump(),
-        ]
+        updates["transcript"] = [transcript_turn("customer", key)]
     if outcome == "wrong_key":
         updates["wrong_key_count"] = state["wrong_key_count"] + 1
     if outcome == "no_answer":
@@ -94,22 +104,13 @@ def handle_key(state: GraphState) -> dict:
     return updates
 
 
-def ask_details(state: GraphState) -> dict:
-    """End at the opening question until the detail agent is available."""
-    language = postgres.get_visit(state["visit_id"]).language
-    message = "confirm_details" if state["menu_choice"] == "confirm" else "reschedule_details"
-    turns = [_agent_turn(customer_message(message, language))]
-    _save_transcript(state, turns)
-    return {"outcome": "details_pending", "transcript": turns}
-
-
 def cancel_visit(state: GraphState) -> dict:
     reason = "Customer cancelled the visit."
     visit_id = state["visit_id"]
     postgres.update_visit(visit_id, status="cancelled")
     postgres.set_schedule_status(visit_id, "released", reason)
-    turns = [_agent_turn(customer_message("cancelled", postgres.get_visit(visit_id).language))]
-    _save_transcript(state, turns)
+    mongo.save_decision(state["thread_id"], visit_id, "decision", "cancel_visit", reason, False, "normal")
+    turns = [transcript_turn("agent", customer_message("cancelled", state["language"]))]
     return {"outcome": "cancelled", "decision_reason": reason, "transcript": turns}
 
 
@@ -118,13 +119,20 @@ def create_ticket(state: GraphState) -> dict:
     reason = state["handoff_reason"]
     if reason is None:
         reason = "No answer after two attempts." if state["outcome"] == "no_answer" else "Three wrong keys pressed."
-    postgres.set_schedule_status(visit_id, "held", reason)
-    postgres.update_visit(visit_id, status="needs_human")
-    mongo.save_decision(state["thread_id"], visit_id, "calling", "create_ticket", reason, True, "normal")
+    if state["confirm_on_handoff"]:
+        postgres.set_schedule_status(visit_id, "confirmed", reason)
+        postgres.update_visit(visit_id, status="confirmed")
+    else:
+        postgres.set_schedule_status(visit_id, "held", reason)
+        postgres.update_visit(visit_id, status="needs_human")
+    mongo.save_decision(
+        state["thread_id"], visit_id, state["handoff_agent"], "create_ticket", reason, True, state["handoff_priority"],
+    )
     visit = postgres.get_visit(visit_id)
-    turns = [] if visit.do_not_call else [_agent_turn(customer_message("handoff", visit.language))]
-    _save_transcript(state, turns)
-    return {"handoff_reason": reason, "outcome": "needs_human", "transcript": turns}
+    turns = []
+    if not visit.do_not_call and not state["handoff_message_sent"]:
+        turns.append(transcript_turn("agent", customer_message("handoff", visit.language)))
+    return {"handoff_reason": reason, "decision_reason": reason, "outcome": "needs_human", "transcript": turns}
 
 
 def human_review(state: GraphState) -> dict:
@@ -160,7 +168,7 @@ def apply_human_decision(state: GraphState) -> dict:
 
     postgres.update_visit(visit_id, status=outcome)
     visit = postgres.get_visit(visit_id)
-    turns = [] if visit.do_not_call else [_agent_turn(customer_message(outcome, visit.language, **values))]
-    _save_transcript(state, turns)
+    turns = [] if visit.do_not_call else [transcript_turn("agent", customer_message(outcome, visit.language, **values))]
+    mongo.save_decision(state["thread_id"], visit_id, "decision", f"human_{action}", reason, False, "normal")
     mongo.close_human_case(state["thread_id"])
     return {"outcome": outcome, "decision_reason": reason, "transcript": turns}

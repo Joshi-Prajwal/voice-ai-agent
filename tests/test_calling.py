@@ -90,7 +90,7 @@ def _assert_handoff(logs, result, visit_id, slot_id, reason):
     [
         ("1", 2, "confirm", "confirmed", "Thanks, a few quick questions. What is the problem?", "booked", "booked"),
         ("2", 1, "cancel", "cancelled", "आपकी विज़िट रद्द कर दी गई है।", "cancelled", "released"),
-        ("3", 2, "reschedule", "reschedule", "What day and time would work for your visit?", "booked", "booked"),
+        ("3", 2, "reschedule", "reschedule", "What is the problem with the appliance?", "booked", "booked"),
     ],
 )
 def test_menu_keys(logs, key, visit_id, choice, response, message, visit_status, schedule_status):
@@ -104,14 +104,18 @@ def test_menu_keys(logs, key, visit_id, choice, response, message, visit_status,
         assert _attempts(visit_id) == []
     result = _respond(graph, config, result, {"type": "key", "value": key})
 
-    assert not result.get("__interrupt__")
     assert result["menu_choice"] == choice
-    assert result["outcome"] == ("cancelled" if key == "2" else "details_pending")
     assert result["transcript"][-1]["text"] == message
     assert _attempts(visit_id) == [(1, key, response)]
     assert postgres.get_visit(visit_id).status == visit_status
     assert _schedule(visit_id)[0] == schedule_status
-    assert logs.transcripts.find_one({"thread_id": result["thread_id"]})["turns"] == result["transcript"]
+    if key == "2":
+        assert not result.get("__interrupt__") and result["outcome"] == "cancelled"
+        assert logs.transcripts.find_one({"thread_id": result["thread_id"]})["turns"] == result["transcript"]
+    else:
+        assert result["outcome"] is None
+        assert _pause(result) == {"type": "customer_input", "expects": "text", "message": message}
+        assert logs.transcripts.find_one({"thread_id": result["thread_id"]}) is None
     print(f"1. Key {key}: {message} | call row={response}, visit={visit_status}, slot={schedule_status}")
 
 
@@ -191,10 +195,11 @@ def test_postgres_checkpoint_resumes_after_graph_and_connection_rebuild(logs):
         assert rebuilt.get_state(config).next == ("listen_key",)
         result = _respond(rebuilt, config, result, {"type": "key", "value": "3"})
 
-    assert result["outcome"] == "details_pending"
+    assert result["outcome"] is None and _pause(result)["expects"] == "text"
     assert result["wrong_key_count"] == 1
     assert _attempts(2) == [(1, "7", "wrong_key"), (2, "3", "reschedule")]
-    assert logs.transcripts.count_documents({"thread_id": config["configurable"]["thread_id"]}) == 1
+    assert result["thread_id"] == config["configurable"]["thread_id"]
+    assert logs.transcripts.count_documents({"thread_id": result["thread_id"]}) == 0
     print("6. Rebuilt graph on a new PostgreSQL connection: same thread resumed; attempts 1=wrong_key and 2=reschedule.")
 
 
@@ -212,7 +217,8 @@ def test_human_full_slot_pauses_again_then_moves(logs):
     assert _schedule(2) == ("confirmed", "14-16")
     assert postgres.get_visit(2).status == "rescheduled"
     assert mongo.open_human_cases() == []
-    assert logs.decisions.count_documents({"thread_id": result["thread_id"]}) == 1
+    assert logs.decisions.count_documents({"thread_id": result["thread_id"], "sent_to_human": True}) == 1
+    assert logs.decisions.count_documents({"thread_id": result["thread_id"], "action": "human_move"}) == 1
 
 
 def test_human_release_cancels_and_frees_the_slot(logs):

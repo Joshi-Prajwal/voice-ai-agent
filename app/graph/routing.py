@@ -18,4 +18,12 @@ def route_key(state: GraphState) -> str:
 
 
 def route_human_result(state: GraphState) -> str:
+    return "human_review" if state["outcome"] == "needs_human" else "finish_call"
+
+
+def route_detail(state: GraphState) -> str:
+    return state["detail_result"]
+
+
+def route_finish(state: GraphState) -> str:
     return "human_review" if state["outcome"] == "needs_human" else "done"

@@ -11,7 +11,7 @@ from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from app.schemas import BookingResult, CallOutcome, Placement, ScheduleRow, ScheduleStatus, Slot, Visit
+from app.schemas import BookingResult, CallOutcome, Placement, ScheduleRow, ScheduleStatus, Slot, Visit, WaitingCustomer
 
 
 _SLOT_INDEX = "one_booking_per_technician_slot"
@@ -218,3 +218,28 @@ def get_schedule(visit_date: date) -> list[ScheduleRow]:
             (visit_date,),
         ).fetchall()
     return [ScheduleRow.model_validate(row) for row in rows]
+
+
+def get_waiting_list() -> list[WaitingCustomer]:
+    with connect() as connection, connection.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT w.customer_id, c.name AS customer_name, w.appliance, w.preferred_slot
+            FROM waiting_list w JOIN customers c ON c.id = w.customer_id
+            WHERE w.status = 'waiting'
+            ORDER BY w.added_at, w.id
+            """
+        ).fetchall()
+    return [WaitingCustomer.model_validate(row) for row in rows]
+
+
+def count_uncalled_visits(visit_date: date) -> int:
+    with connect() as connection:
+        return connection.execute(
+            """
+            SELECT count(*) FROM schedule s JOIN visits v ON v.id = s.visit_id
+            WHERE s.visit_date = %s AND s.status = 'booked' AND v.status = 'booked' AND v.source = 'booking'
+              AND NOT EXISTS (SELECT 1 FROM call_responses r WHERE r.visit_id = v.id)
+            """,
+            (visit_date,),
+        ).fetchone()[0]
