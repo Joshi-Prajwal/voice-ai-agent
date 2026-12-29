@@ -20,7 +20,7 @@ export default function HumanQueue({
   return (
     <section
       aria-labelledby="human-queue-heading"
-      className="rounded-lg border border-line bg-surface p-4"
+      className="min-w-0 rounded-lg border border-line bg-surface p-3.5 sm:p-4"
     >
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2
@@ -45,7 +45,7 @@ export default function HumanQueue({
             return (
               <li
                 key={item.thread_id}
-                className={`rounded-md border p-3 ${
+                className={`min-w-0 rounded-md border p-3 break-words [overflow-wrap:anywhere] ${
                   isUrgent
                     ? "border-urgent-ink/40 border-l-4 border-l-urgent-ink bg-urgent-bg"
                     : "border-held-ink/30 border-l-4 border-l-held-ink bg-held-bg"
@@ -66,7 +66,7 @@ export default function HumanQueue({
                   </span>
                 </div>
                 <p
-                  className={`mt-1.5 text-[15px] ${
+                  className={`mt-1.5 max-w-[65ch] text-[15px] ${
                     isUrgent ? "text-urgent-ink" : "text-held-ink"
                   }`}
                 >
@@ -78,7 +78,7 @@ export default function HumanQueue({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onResolve(item.thread_id, "keep", null)}
-                    className="min-h-[44px] rounded-md bg-action px-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    className="min-h-[44px] rounded-md bg-action px-3.5 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Keep slot
                   </button>

@@ -128,6 +128,7 @@ export default function CallPanel({
   const warnedNoHindiRef = useRef(false);
   const lastSpokenIdRef = useRef<number>(0);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
 
   const callActive = activeCall !== null && !activeCall.done;
   const callEnded = activeCall?.done === true;
@@ -330,19 +331,22 @@ export default function CallPanel({
 
   const activePill = activeVisit ? statusPill(activeVisit) : null;
 
+  // Keep phone call transcript, keypad, and reply box fitted inside dvh viewport on tall phones.
+  const activeFlexClass = callActive ? "phone-call-fit" : "";
+
   return (
     <section
       aria-labelledby="call-heading"
-      className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface p-3.5"
+      className={`flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-surface p-3 sm:p-3.5 ${activeFlexClass}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h2
           id="call-heading"
           className="text-[20px] font-semibold leading-tight text-ink"
         >
           Call
         </h2>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             aria-pressed={readAloud}
@@ -358,16 +362,16 @@ export default function CallPanel({
           <div
             role="group"
             aria-label="Reply language"
-            className="flex rounded-md border border-line bg-canvas p-0.5"
+            className="flex items-center gap-2"
           >
             <button
               type="button"
               onClick={() => setLanguage("en")}
               aria-pressed={language === "en"}
-              className={`min-h-[44px] rounded px-2.5 text-[14px] font-semibold ${
+              className={`min-h-[44px] rounded-md border px-2.5 text-[14px] font-semibold ${
                 language === "en"
-                  ? "bg-surface text-ink shadow-xs"
-                  : "text-muted hover:text-ink"
+                  ? "border-action bg-surface text-ink"
+                  : "border-line bg-canvas text-muted hover:text-ink"
               }`}
             >
               English
@@ -377,10 +381,10 @@ export default function CallPanel({
               lang="hi"
               onClick={() => setLanguage("hi")}
               aria-pressed={language === "hi"}
-              className={`min-h-[44px] rounded px-2.5 text-[14px] font-semibold ${
+              className={`min-h-[44px] rounded-md border px-2.5 text-[14px] font-semibold ${
                 language === "hi"
-                  ? "bg-surface text-ink shadow-xs"
-                  : "text-muted hover:text-ink"
+                  ? "border-action bg-surface text-ink"
+                  : "border-line bg-canvas text-muted hover:text-ink"
               }`}
             >
               हिन्दी
@@ -390,16 +394,16 @@ export default function CallPanel({
       </div>
 
       {hindiVoiceNotice && (
-        <p role="status" className="text-[14px] text-muted">
+        <p role="status" className="shrink-0 max-w-[65ch] text-[14px] text-muted">
           This computer has no Hindi voice. You can continue with text.
         </p>
       )}
 
       {/* Compact single-line summary while a call is active */}
       {callActive && activeCall && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-action bg-canvas px-2.5 py-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="truncate text-[16px] font-semibold text-ink">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-action bg-canvas px-2.5 py-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 break-words [overflow-wrap:anywhere]">
+            <span className="text-[16px] font-semibold text-ink">
               {activeCall.customerName}
             </span>
             {activeVisit && (
@@ -434,12 +438,12 @@ export default function CallPanel({
         <div
           role="alertdialog"
           aria-labelledby="switch-call-heading"
-          className="rounded-md border border-held-ink/40 bg-held-bg p-3 text-[14px] text-held-ink"
+          className="shrink-0 rounded-md border border-held-ink/40 bg-held-bg p-3 text-[14px] text-held-ink break-words [overflow-wrap:anywhere]"
         >
           <p id="switch-call-heading" className="font-semibold">
             End the current call?
           </p>
-          <p className="mt-0.5">
+          <p className="mt-0.5 max-w-[65ch]">
             Starting a call with {pendingSwitchVisit.customer_name} will leave{" "}
             {activeCall?.customerName}&apos;s call.
           </p>
@@ -465,7 +469,7 @@ export default function CallPanel({
 
       {/* Customer list (smoothly collapsible in 200ms while a call is active) */}
       <div
-        className="collapsible-panel"
+        className="collapsible-panel shrink-0"
         data-open={customerListOpen ? "true" : "false"}
         aria-hidden={!customerListOpen}
       >
@@ -483,15 +487,15 @@ export default function CallPanel({
               return (
                 <li
                   key={visit.id}
-                  className={`flex items-center justify-between gap-2 rounded-md border p-2.5 ${
+                  className={`flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-2.5 ${
                     isActive
                       ? "border-action bg-canvas"
                       : "border-line bg-surface"
                   }`}
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-[16px] font-semibold text-ink">
+                      <span className="text-[16px] font-semibold text-ink">
                         {visit.customer_name}
                       </span>
                       <span
@@ -512,7 +516,7 @@ export default function CallPanel({
                     tabIndex={customerListOpen ? 0 : -1}
                     disabled={callBlocked || busy || isActive}
                     onClick={() => requestCall(visit)}
-                    className="min-h-[44px] shrink-0 rounded-md bg-action px-3 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
+                    className="min-h-[44px] w-full shrink-0 rounded-md bg-action px-3 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted min-[380px]:w-auto"
                   >
                     {isCallingThis
                       ? "Calling..."
@@ -528,17 +532,17 @@ export default function CallPanel({
       </div>
 
       {/* Transcript */}
-      <div className="border-t border-line pt-2.5">
-        <h3 className="mb-1.5 text-[14px] font-semibold text-muted">
+      <div className="flex min-h-0 flex-1 flex-col border-t border-line pt-2">
+        <h3 className="mb-1.5 shrink-0 text-[14px] font-semibold text-muted break-words [overflow-wrap:anywhere]">
           {activeCall ? `On call with ${activeCall.customerName}` : "Transcript"}
         </h3>
         <div
           role="log"
           aria-live="polite"
           aria-label="Call transcript"
-          className={`flex flex-col gap-2 overflow-y-auto rounded-md border border-line bg-canvas p-2.5 ${
+          className={`flex min-h-[76px] flex-col gap-2 overflow-y-auto rounded-md border border-line bg-canvas p-2.5 ${
             callActive
-              ? "min-h-[116px] max-h-[164px]"
+              ? "max-h-[164px] flex-1 max-sm:min-h-[68px]"
               : "min-h-[120px] max-h-[216px]"
           }`}
         >
@@ -551,7 +555,7 @@ export default function CallPanel({
               {activeCall.transcript.map((entry) => (
                 <div
                   key={entry.id}
-                  className={`message-fade-in max-w-[92%] rounded-md px-3 py-1.5 text-[15px] leading-snug ${
+                  className={`message-fade-in max-w-[min(92%,60ch)] rounded-md px-3 py-1.5 text-[15px] leading-snug break-words [overflow-wrap:anywhere] ${
                     entry.speaker === "agent"
                       ? "self-start border border-line bg-surface text-ink"
                       : "self-end bg-action text-white"
@@ -585,7 +589,7 @@ export default function CallPanel({
         {callEnded && activeCall && (
           <div
             role="status"
-            className={`mt-2.5 rounded-md border px-3 py-2.5 text-[14px] ${
+            className={`mt-2.5 shrink-0 rounded-md border px-3 py-2.5 text-[14px] break-words [overflow-wrap:anywhere] ${
               activeCall.needsHuman
                 ? "border-held-ink/30 bg-held-bg text-held-ink"
                 : "border-confirmed-ink/30 bg-confirmed-bg text-confirmed-ink"
@@ -597,7 +601,9 @@ export default function CallPanel({
                 ? activeCall.outcome.replace(/_/g, " ")
                 : "finished"}
             </p>
-            {activeCall.reason && <p className="mt-0.5">{activeCall.reason}</p>}
+            {activeCall.reason && (
+              <p className="mt-0.5 max-w-[65ch]">{activeCall.reason}</p>
+            )}
             {nextBookedVisit ? (
               <button
                 type="button"
@@ -618,17 +624,17 @@ export default function CallPanel({
         )}
       </div>
 
-      {/* Keypad input (active key step only) */}
+      {/* Keypad input (active key step only, 8px gaps between all buttons) */}
       {showKeypad && (
-        <div className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-3 gap-1.5">
+        <div className="flex shrink-0 flex-col gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {KEYPAD_ROWS.flat().map((item) => (
               <button
                 key={item.key}
                 type="button"
                 disabled={busy}
                 onClick={() => onSendKey(item.key)}
-                className={`flex min-h-[44px] flex-col items-center justify-center rounded-md border border-line bg-surface px-2 py-1 text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`flex min-h-[44px] flex-col items-center justify-center rounded-md border border-line bg-surface px-1 py-1 text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50 ${
                   item.key === "0" ? "col-start-2" : ""
                 }`}
               >
@@ -636,7 +642,7 @@ export default function CallPanel({
                   {item.key}
                 </span>
                 {item.hint && (
-                  <span className="text-[14px] leading-tight text-muted">
+                  <span className="text-[13px] leading-tight text-muted">
                     {item.hint}
                   </span>
                 )}
@@ -654,9 +660,9 @@ export default function CallPanel({
         </div>
       )}
 
-      {/* Text & mic input (active text step only) */}
+      {/* Text & mic input (active text step only, 16px text to prevent iOS zoom) */}
       {showTextInput && (
-        <form onSubmit={handleSubmitText} className="flex flex-col gap-2">
+        <form onSubmit={handleSubmitText} className="flex shrink-0 flex-col gap-2">
           <label
             htmlFor="customer-reply"
             className="text-[14px] font-semibold text-ink"
@@ -669,10 +675,15 @@ export default function CallPanel({
           </label>
           <div className="flex gap-2">
             <input
+              ref={replyInputRef}
               id="customer-reply"
               type="text"
               value={replyText}
               disabled={busy}
+              onFocus={() => {
+                transcriptEndRef.current?.scrollIntoView({ block: "nearest" });
+                replyInputRef.current?.scrollIntoView({ block: "nearest" });
+              }}
               onChange={(event) => setReplyText(event.target.value)}
               lang={language === "hi" ? "hi" : "en"}
               placeholder={
@@ -698,7 +709,7 @@ export default function CallPanel({
             </button>
           </div>
           {voiceMessage && (
-            <p role="alert" className="text-[14px] text-held-ink">
+            <p role="alert" className="max-w-[65ch] text-[14px] text-held-ink">
               {voiceMessage}
             </p>
           )}
@@ -712,8 +723,8 @@ export default function CallPanel({
 
           {useFake && (
             <div className="pt-0.5">
-              <p className="mb-1 text-[14px] text-muted">Quick demo replies</p>
-              <div className="flex flex-wrap gap-1.5">
+              <p className="mb-1.5 text-[14px] text-muted">Quick demo replies</p>
+              <div className="flex flex-wrap gap-2">
                 {[
                   {
                     label: "Hindi confirm",

@@ -33,6 +33,7 @@
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: 1.45;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -95,6 +96,13 @@
 
 .collapsible-panel-inner {
   overflow: hidden;
+}
+
+/* Fit active phone call (transcript + keypad/reply) without page scroll on tall phones, never overlapping on short screens. */
+@media (max-width: 639px) and (min-height: 700px) {
+  .phone-call-fit {
+    max-height: calc(100dvh - 168px - env(safe-area-inset-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
