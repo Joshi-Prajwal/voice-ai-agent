@@ -69,6 +69,8 @@ class Placement(BaseModel):
 
 
 class ScheduleRow(BaseModel):
+    visit_id: int
+    technician_id: int
     technician: str
     slot_id: str
     customer: str
@@ -88,6 +90,7 @@ class TranscriptTurn(BaseModel):
 class HumanCase(BaseModel):
     thread_id: str
     visit_id: int
+    customer_name: str = ""  # added by the API from PostgreSQL; not stored in MongoDB
     agent: str
     action: str
     reason: str
@@ -122,6 +125,7 @@ class StartCallRequest(BaseModel):
 class StartCallReply(BaseModel):
     thread_id: str
     message: str
+    expects: Literal["key", "text"] | None = "key"
 
 
 class CallInputRequest(BaseModel):
@@ -133,6 +137,9 @@ class CallInputReply(BaseModel):
     message: str
     done: bool
     needs_human: bool = False
+    expects: Literal["key", "text"] | None = None  # None when the call has ended
+    outcome: str | None = None
+    reason: str | None = None
 
 
 class HumanResolveRequest(BaseModel):
