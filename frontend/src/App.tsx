@@ -204,6 +204,7 @@ export default function App() {
     setStatusNote(null);
     setIsReplying(true);
     const inputMode: "key" | "text" = type === "text" ? "text" : "key";
+    const customerEntryId = entryIdRef.current++;
 
     setActiveCall((prev) =>
       prev
@@ -213,7 +214,7 @@ export default function App() {
             transcript: [
               ...prev.transcript,
               {
-                id: entryIdRef.current++,
+                id: customerEntryId,
                 speaker: "customer",
                 text: displayText,
                 time: new Date().toISOString(),
@@ -253,6 +254,16 @@ export default function App() {
           : prev
       );
     } catch (err) {
+      setActiveCall((prev) =>
+        prev
+          ? {
+              ...prev,
+              transcript: prev.transcript.filter(
+                (entry) => entry.id !== customerEntryId
+              ),
+            }
+          : prev
+      );
       setErrorMessage(
         err instanceof Error
           ? err.message

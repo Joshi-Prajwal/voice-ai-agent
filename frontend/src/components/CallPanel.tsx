@@ -288,6 +288,7 @@ export default function CallPanel({
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return;
       const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
       if (!transcript) {
         setVoiceMessage(
@@ -301,6 +302,7 @@ export default function CallPanel({
     };
 
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return;
       const msg = recognitionErrorMessage(event.error);
       if (msg) {
         setVoiceMessage(msg);
@@ -310,6 +312,7 @@ export default function CallPanel({
     };
 
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
       setIsListening(false);
       recognitionRef.current = null;
     };
