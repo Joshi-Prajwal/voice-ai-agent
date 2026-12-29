@@ -12,3 +12,5 @@ pymongo
 python-dotenv
 pytest
 numpy
+httpx
+psycopg-pool
