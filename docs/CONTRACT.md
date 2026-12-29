@@ -26,6 +26,7 @@ Shared function names, data shapes, and API bodies. Build exactly to this. Types
 | `set_do_not_call` | `(customer_id: int) -> None` | `set_do_not_call(5)` |
 | `fill_waitlist` | `(visit_date: date) -> list[Placement]` — safe to run twice | `fill_waitlist(date(2026,12,31))` → `[Placement(customer_id=9, customer_name="Meena", visit_id=11, slot_id="11-13")]` |
 | `get_schedule` | `(visit_date: date) -> list[ScheduleRow]` | `get_schedule(date(2026,12,31))` → `[ScheduleRow(visit_id=1, technician_id=1, technician="Ravi", slot_id="09-11", customer="Asha", appliance="fridge", status="confirmed", reason=None)]` |
+| `get_waiting_list` | `() -> list[WaitingCustomer]`: customers still waiting, longest first | `[WaitingCustomer(customer_id=11, customer_name="Riya Bose", appliance="Refrigerator", preferred_slot="09-11")]` |
 
 ### `app/db/mongo.py`
 
@@ -68,10 +69,15 @@ Tests use a small fake model.
 | `POST /calls/{thread_id}/input` | `CallInputRequest {type, value}` | `CallInputReply {message, done, needs_human, expects, outcome, reason}` | `{"type":"key","value":"1"}` → `{"message":"Thanks, a few quick questions. What is the problem?","done":false,"needs_human":false,"expects":"text","outcome":null,"reason":null}` |
 | `GET /visits` | — | `list[Visit]` | `[{"id":1,"customer_name":"Asha","status":"booked",...}]` |
 | `GET /schedule` | — | `list[ScheduleRow]` | `[{"visit_id":1,"technician_id":1,"technician":"Ravi","slot_id":"09-11","customer":"Asha","appliance":"fridge","status":"confirmed","reason":null}]` |
+| `GET /waiting-list` | — | `list[WaitingCustomer]` | `[{"customer_id":11,"customer_name":"Riya Bose","appliance":"Refrigerator","preferred_slot":"09-11"}]` |
 | `GET /human-cases` | — | `list[HumanCase]` | `[{"thread_id":"t3","visit_id":3,"customer_name":"Meena","priority":"high","reason":"Burning smell reported",...}]` |
 | `POST /human-cases/{thread_id}/resolve` | `HumanResolveRequest {action, slot_id}` | `{"ok": true}` | `{"action":"move","slot_id":"14-16"}` → `{"ok":true}` |
 | `POST /day/close` | — | `{"placed": list[Placement]}` | `{}` → `{"placed":[{"customer_id":9,"customer_name":"Meena","visit_id":11,"slot_id":"11-13"}]}` |
 | `POST /demo/reset` | — | `{"ok": true}` | dev only, reloads mock data |
+
+## Errors
+
+Every error reply is `{"detail": "a sentence the user can read"}`. The screen shows `detail`. It shows "Could not reach the server" only when there is no reply.
 
 ## Screen rules
 

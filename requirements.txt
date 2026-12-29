@@ -11,3 +11,4 @@ psycopg[binary]
 pymongo
 python-dotenv
 pytest
+numpy

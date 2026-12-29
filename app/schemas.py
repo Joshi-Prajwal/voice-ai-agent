@@ -68,6 +68,13 @@ class Placement(BaseModel):
     slot_id: str
 
 
+class WaitingCustomer(BaseModel):
+    customer_id: int
+    customer_name: str
+    appliance: str
+    preferred_slot: Slot | None
+
+
 class ScheduleRow(BaseModel):
     visit_id: int
     technician_id: int
