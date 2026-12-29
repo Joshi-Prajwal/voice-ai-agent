@@ -1,12 +1,14 @@
-"""Load the demo schedule and waitlist into an empty PostgreSQL database."""
+"""Load and reset the demo data."""
 
 import os
 from datetime import time
 from itertools import count
-from pathlib import Path
 
 import psycopg
-from dotenv import load_dotenv
+from psycopg import sql
+from pymongo import MongoClient
+
+from app.db.postgres import connect
 
 
 SLOTS = (
@@ -41,6 +43,10 @@ WAITING_CUSTOMERS = (
     ("14-16", "Kavya Bhat", "en", "Air conditioner"),
     ("16-18", "Omar Khan", "hi", "Microwave"),
 )
+
+_DEMO_TABLES = ("call_responses", "schedule", "waiting_list", "visits", "slots", "technicians", "customers")
+_CHECKPOINT_TABLES = ["checkpoints", "checkpoint_blobs", "checkpoint_writes"]
+_MONGO_COLLECTIONS = ("transcripts", "extractions", "decisions")
 
 
 def insert_customer(cursor: psycopg.Cursor, number: int, name: str, language: str) -> int:
@@ -105,17 +111,31 @@ def seed(connection: psycopg.Connection) -> bool:
     return True
 
 
+def reset_demo_data() -> None:
+    """Rebuild the demo schedule and remove saved calls and documents."""
+    with connect() as connection, MongoClient(
+        "127.0.0.1", int(os.getenv("MONGO_PORT") or "27017"), timeoutMS=5000
+    ) as mongo:
+        mongo.admin.command("ping")
+        checkpoints = connection.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename = ANY(%s)",
+            (_CHECKPOINT_TABLES,),
+        ).fetchall()
+        tables = (*_DEMO_TABLES, *(name for (name,) in checkpoints))
+        connection.execute(
+            sql.SQL("TRUNCATE {} RESTART IDENTITY").format(sql.SQL(", ").join(map(sql.Identifier, tables)))
+        )
+        seed(connection)
+
+        # PostgreSQL commits only after the MongoDB deletions succeed. A retry can repeat the deletions.
+        database = mongo[os.getenv("MONGO_DB") or "voice_ai"]
+        for collection in _MONGO_COLLECTIONS:
+            database[collection].delete_many({})
+
+
 def main() -> None:
-    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     try:
-        with psycopg.connect(
-            host=os.getenv("POSTGRES_HOST") or "127.0.0.1",
-            port=os.getenv("POSTGRES_PORT") or "5433",
-            dbname=os.getenv("POSTGRES_DB") or "voice_ai",
-            user=os.getenv("POSTGRES_USER") or "voice_ai",
-            password=os.getenv("POSTGRES_PASSWORD") or "voice_ai_dev",
-            connect_timeout=5,
-        ) as connection:
+        with connect() as connection:
             if not seed(connection):
                 raise SystemExit("Demo seed skipped: the database already contains data.")
     except psycopg.OperationalError:
