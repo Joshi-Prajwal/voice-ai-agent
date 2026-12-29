@@ -49,7 +49,7 @@
   }
 }
 
-/* Single 300ms transition when a slot changes status or receives a waiting customer. */
+/* Main 300ms transition when a slot changes status or receives a waiting customer. */
 @keyframes slotSettle {
   0% {
     transform: translateY(-6px);
@@ -65,8 +65,45 @@
   animation: slotSettle 300ms ease-out;
 }
 
+/* New transcript messages fade in for 150ms. */
+@keyframes messageFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.message-fade-in {
+  animation: messageFade 150ms ease-out;
+}
+
+/* Customer list expands and collapses smoothly in 200ms. */
+.collapsible-panel {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 200ms ease, opacity 200ms ease;
+}
+
+.collapsible-panel[data-open="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.collapsible-panel-inner {
+  overflow: hidden;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .slot-changed {
+  .slot-changed,
+  .message-fade-in {
     animation: none;
+  }
+
+  .collapsible-panel {
+    transition: none;
   }
 }

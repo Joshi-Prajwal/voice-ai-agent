@@ -60,11 +60,13 @@ export default function App() {
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
   const [changedKeys, setChangedKeys] = useState<Set<string>>(new Set());
 
   const prevSnapshotRef = useRef<Map<string, string> | null>(null);
   const entryIdRef = useRef(1);
   const changeTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const loadAll = useCallback(async (highlightDiff = false) => {
     const [nextVisits, nextSchedule, nextCases, nextWaiting] = await Promise.all(
@@ -116,8 +118,29 @@ export default function App() {
       if (changeTimerRef.current !== null) {
         window.clearTimeout(changeTimerRef.current);
       }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
     };
   }, [loadAll]);
+
+  // Dismiss bottom status toast after 6s, staying visible while hovered or focused.
+  useEffect(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    if (!statusNote || toastPaused) return;
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusNote(null);
+    }, 6000);
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, [statusNote, toastPaused]);
 
   const freeSlots = useMemo<Slot[]>(() => {
     return SLOTS.filter((slot) => {
@@ -252,7 +275,9 @@ export default function App() {
       await resolveHumanCase(threadId, { action, slot_id: slotId });
       await loadAll(true);
       if (action === "release") {
-        setStatusNote("Slot released. Close the day to fill it from the waiting list.");
+        setStatusNote(
+          "Slot released. Select Fill free slots to assign a waiting customer."
+        );
       } else if (action === "keep") {
         setStatusNote("Slot kept and confirmed.");
       } else if (slotId) {
@@ -316,8 +341,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+      <header className="sticky top-0 z-40 border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
             <h1 className="text-[28px] font-semibold leading-tight text-ink">
               {formatTomorrowHeading()}
@@ -366,9 +391,9 @@ export default function App() {
               type="button"
               disabled={isClosingDay || isResetting}
               onClick={handleCloseDay}
-              className="min-h-[44px] rounded-md bg-action px-4 text-[14px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-[44px] rounded-md bg-action px-4 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isClosingDay ? "Filling..." : "Close day"}
+              {isClosingDay ? "Filling..." : "Fill free slots"}
             </button>
             <button
               type="button"
@@ -382,22 +407,13 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6">
         {errorMessage && (
           <div
             role="alert"
             className="mb-4 rounded-md border border-urgent-ink/30 bg-urgent-bg px-4 py-3 text-[16px] text-urgent-ink"
           >
             {errorMessage}
-          </div>
-        )}
-
-        {statusNote && (
-          <div
-            role="status"
-            className="mb-4 rounded-md border border-confirmed-ink/30 bg-confirmed-bg px-4 py-3 text-[15px] text-confirmed-ink"
-          >
-            {statusNote}
           </div>
         )}
 
@@ -444,6 +460,20 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      {statusNote && (
+        <div
+          role="status"
+          tabIndex={0}
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocus={() => setToastPaused(true)}
+          onBlur={() => setToastPaused(false)}
+          className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,520px)] -translate-x-1/2 rounded-md border border-confirmed-ink/40 bg-confirmed-bg px-4 py-3 text-[15px] font-semibold text-confirmed-ink shadow-md"
+        >
+          {statusNote}
+        </div>
+      )}
     </div>
   );
 }

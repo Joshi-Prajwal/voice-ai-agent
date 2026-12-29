@@ -90,14 +90,20 @@ export default function ScheduleBoard({
         </p>
       </div>
 
-      {/* Horizontal scroll contained strictly inside this box below 900px */}
+      {/* Fixed table layout keeps all 4 slot columns equal even as reasons appear. */}
       <div className="overflow-x-auto pb-1">
-        <table className="w-full min-w-[780px] border-separate border-spacing-2">
+        <table className="w-full min-w-[780px] table-fixed border-separate border-spacing-2">
+          <colgroup>
+            <col style={{ width: "136px" }} />
+            {SLOTS.map((slot) => (
+              <col key={slot} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th
                 scope="col"
-                className="w-[132px] px-2 py-1 text-left text-[14px] font-semibold text-muted"
+                className="px-2 py-1 text-left text-[14px] font-semibold text-muted"
               >
                 Technician
               </th>
@@ -105,7 +111,7 @@ export default function ScheduleBoard({
                 <th
                   key={slot}
                   scope="col"
-                  className="min-w-[156px] px-2 py-1 text-left text-[14px] font-semibold text-muted"
+                  className="px-2 py-1 text-left text-[14px] font-semibold text-muted"
                 >
                   {slot}
                 </th>
@@ -117,7 +123,7 @@ export default function ScheduleBoard({
               <tr key={tech.id}>
                 <th
                   scope="row"
-                  className="px-2 py-3 text-left align-top text-[16px] font-semibold text-ink"
+                  className="break-words px-2 py-3 text-left align-top text-[16px] font-semibold text-ink"
                 >
                   {tech.name}
                 </th>
@@ -131,7 +137,7 @@ export default function ScheduleBoard({
                   return (
                     <td key={slot} className="h-px align-stretch p-0">
                       <div
-                        className={`flex h-full min-h-[112px] flex-col rounded-md p-3 ${style.className} ${
+                        className={`flex h-full min-h-[112px] flex-col break-words rounded-md p-3 ${style.className} ${
                           didChange ? "slot-changed" : ""
                         }`}
                       >

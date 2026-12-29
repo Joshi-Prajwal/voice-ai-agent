@@ -56,11 +56,16 @@ function containsDevanagari(text: string): boolean {
   return /[\u0900-\u097F]/.test(text);
 }
 
-function statusPill(visit: Visit): { label: string; className: string } {
+function statusPill(visit: Visit): {
+  label: string;
+  className: string;
+  blockedReason: string | null;
+} {
   if (visit.do_not_call) {
     return {
       label: "Do not call",
       className: "bg-urgent-bg text-urgent-ink border border-urgent-ink/30",
+      blockedReason: "Do not call",
     };
   }
   switch (visit.status) {
@@ -68,18 +73,32 @@ function statusPill(visit: Visit): { label: string; className: string } {
       return {
         label: "Confirmed",
         className: "bg-confirmed-bg text-confirmed-ink",
+        blockedReason: null,
       };
     case "needs_human":
-      return { label: "Held", className: "bg-held-bg text-held-ink" };
+      return {
+        label: "Held",
+        className: "bg-held-bg text-held-ink",
+        blockedReason: "Waiting for a person",
+      };
     case "cancelled":
-      return { label: "Cancelled", className: "bg-canvas text-muted" };
+      return {
+        label: "Cancelled",
+        className: "bg-canvas text-muted",
+        blockedReason: "Cancelled",
+      };
     case "rescheduled":
       return {
         label: "Rescheduled",
         className: "bg-confirmed-bg text-confirmed-ink",
+        blockedReason: null,
       };
     default:
-      return { label: "Booked", className: "bg-canvas text-muted" };
+      return {
+        label: "Booked",
+        className: "bg-canvas text-muted",
+        blockedReason: null,
+      };
   }
 }
 
@@ -100,25 +119,44 @@ export default function CallPanel({
   const [readAloud, setReadAloud] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
   const [hindiVoiceNotice, setHindiVoiceNotice] = useState(false);
+  const [showAllCustomers, setShowAllCustomers] = useState(false);
+  const [pendingSwitchVisit, setPendingSwitchVisit] = useState<Visit | null>(
+    null
+  );
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const warnedNoHindiRef = useRef(false);
   const lastSpokenIdRef = useRef<number>(0);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
+  const callActive = activeCall !== null && !activeCall.done;
+  const callEnded = activeCall?.done === true;
+  const customerListOpen = !callActive || showAllCustomers;
+  const activeVisit = activeCall
+    ? visits.find((v) => v.id === activeCall.visitId) ?? null
+    : null;
+  const nextBookedVisit =
+    visits.find((v) => v.status === "booked" && !v.do_not_call) ?? null;
+
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    transcriptEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
   }, [activeCall?.transcript.length, isReplying]);
 
-  // Auto-select language when a new call starts, stop previous speech and mic.
+  // Auto-select language when a new call starts, collapse list, and stop previous speech/mic.
   useEffect(() => {
     stopSpeaking();
     if (recognitionRef.current) {
-      recognitionRef.current.abort();
+      const old = recognitionRef.current;
       recognitionRef.current = null;
+      old.abort();
       setIsListening(false);
     }
     setVoiceMessage(null);
+    setPendingSwitchVisit(null);
+    setShowAllCustomers(false);
     lastSpokenIdRef.current = 0;
 
     if (!activeCall) return;
@@ -162,32 +200,50 @@ export default function CallPanel({
     );
   }, [activeCall?.transcript.length, readAloud]);
 
-  // Stop speech/recognition when call ends or component unmounts.
+  // Stop speech/recognition and expand customer list when call ends.
   useEffect(() => {
-    if (activeCall?.done && recognitionRef.current) {
-      recognitionRef.current.abort();
-      recognitionRef.current = null;
-      setIsListening(false);
+    if (activeCall?.done) {
+      setPendingSwitchVisit(null);
+      setShowAllCustomers(false);
+      if (recognitionRef.current) {
+        const old = recognitionRef.current;
+        recognitionRef.current = null;
+        old.abort();
+        setIsListening(false);
+      }
     }
   }, [activeCall?.done]);
 
   useEffect(() => {
     return () => {
       stopSpeaking();
-      recognitionRef.current?.abort();
+      const current = recognitionRef.current;
+      recognitionRef.current = null;
+      current?.abort();
     };
   }, []);
 
   const busy = startingVisitId !== null || isReplying;
-  const callEnded = activeCall?.done === true;
-  const showKeypad =
-    activeCall !== null &&
-    (activeCall.expects === "key" ||
-      (callEnded && activeCall.lastInputMode === "key"));
-  const showTextInput =
-    activeCall !== null &&
-    (activeCall.expects === "text" ||
-      (callEnded && activeCall.lastInputMode === "text"));
+  const showKeypad = callActive && activeCall?.expects === "key";
+  const showTextInput = callActive && activeCall?.expects === "text";
+
+  function requestCall(visit: Visit) {
+    if (callActive && activeCall && activeCall.visitId !== visit.id) {
+      setPendingSwitchVisit(visit);
+      return;
+    }
+    setVoiceMessage(null);
+    setPendingSwitchVisit(null);
+    onStartCall(visit);
+  }
+
+  function confirmSwitchCall() {
+    if (!pendingSwitchVisit) return;
+    const target = pendingSwitchVisit;
+    setPendingSwitchVisit(null);
+    setVoiceMessage(null);
+    onStartCall(target);
+  }
 
   function handleSubmitText(event: React.FormEvent) {
     event.preventDefault();
@@ -209,8 +265,9 @@ export default function CallPanel({
 
   function handleMicClick() {
     if (isListening) {
-      recognitionRef.current?.stop();
+      const current = recognitionRef.current;
       recognitionRef.current = null;
+      current?.stop();
       setIsListening(false);
       return;
     }
@@ -233,10 +290,14 @@ export default function CallPanel({
     recognition.onresult = (event) => {
       const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
       if (!transcript) {
-        setVoiceMessage("Nothing was heard. Try speaking again, or type instead.");
+        setVoiceMessage(
+          "Nothing was heard. Try speaking again, or type instead."
+        );
         return;
       }
-      setReplyText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      setReplyText((prev) =>
+        prev.trim() ? `${prev.trim()} ${transcript}` : transcript
+      );
     };
 
     recognition.onerror = (event) => {
@@ -264,21 +325,26 @@ export default function CallPanel({
     }
   }
 
+  const activePill = activeVisit ? statusPill(activeVisit) : null;
+
   return (
     <section
       aria-labelledby="call-heading"
-      className="flex flex-col gap-4 rounded-lg border border-line bg-surface p-4"
+      className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="call-heading" className="text-[20px] font-semibold leading-tight text-ink">
+        <h2
+          id="call-heading"
+          className="text-[20px] font-semibold leading-tight text-ink"
+        >
           Call
         </h2>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             aria-pressed={readAloud}
             onClick={handleReadAloudToggle}
-            className={`min-h-[44px] rounded-md border px-3 text-[14px] font-semibold transition-colors ${
+            className={`min-h-[44px] rounded-md border px-2.5 text-[14px] font-semibold ${
               readAloud
                 ? "border-action bg-action text-white"
                 : "border-line bg-canvas text-ink hover:bg-line/40"
@@ -295,7 +361,7 @@ export default function CallPanel({
               type="button"
               onClick={() => setLanguage("en")}
               aria-pressed={language === "en"}
-              className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
+              className={`min-h-[44px] rounded px-2.5 text-[14px] font-semibold ${
                 language === "en"
                   ? "bg-surface text-ink shadow-xs"
                   : "text-muted hover:text-ink"
@@ -308,7 +374,7 @@ export default function CallPanel({
               lang="hi"
               onClick={() => setLanguage("hi")}
               aria-pressed={language === "hi"}
-              className={`min-h-[44px] rounded px-3 text-[14px] font-semibold transition-colors ${
+              className={`min-h-[44px] rounded px-2.5 text-[14px] font-semibold ${
                 language === "hi"
                   ? "bg-surface text-ink shadow-xs"
                   : "text-muted hover:text-ink"
@@ -326,65 +392,152 @@ export default function CallPanel({
         </p>
       )}
 
-      {/* Customer list */}
-      <div>
-        <h3 className="mb-2 text-[14px] font-semibold text-muted">
-          Customers for tomorrow
-        </h3>
-        <ul className="flex max-h-[308px] flex-col gap-2 overflow-y-auto pr-1">
-          {visits.map((visit) => {
-            const pill = statusPill(visit);
-            const isCallingThis = startingVisitId === visit.id;
-            const isActive = activeCall?.visitId === visit.id && !activeCall.done;
-            return (
-              <li
-                key={visit.id}
-                className={`flex items-center justify-between gap-2 rounded-md border p-2.5 ${
-                  isActive
-                    ? "border-action bg-canvas"
-                    : "border-line bg-surface"
-                }`}
+      {/* Compact single-line summary while a call is active */}
+      {callActive && activeCall && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-action bg-canvas px-2.5 py-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="truncate text-[16px] font-semibold text-ink">
+              {activeCall.customerName}
+            </span>
+            {activeVisit && (
+              <span className="text-[14px] text-muted">
+                {activeVisit.appliance}
+              </span>
+            )}
+            {activePill && (
+              <span
+                className={`inline-block rounded px-2 py-0.5 text-[14px] font-semibold leading-none ${activePill.className}`}
               >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-[16px] font-semibold text-ink">
-                      {visit.customer_name}
-                    </span>
-                    <span
-                      className={`inline-block rounded px-2 py-0.5 text-[14px] font-semibold leading-none ${pill.className}`}
-                    >
-                      {pill.label}
-                    </span>
-                  </div>
-                  <p className="text-[14px] text-muted">{visit.appliance}</p>
-                </div>
-                <button
-                  type="button"
-                  disabled={visit.do_not_call || busy}
-                  onClick={() => {
-                    setVoiceMessage(null);
-                    onStartCall(visit);
-                  }}
-                  className="min-h-[44px] shrink-0 rounded-md bg-action px-3 text-[14px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
+                {activePill.label}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-expanded={showAllCustomers}
+            onClick={() => {
+              setPendingSwitchVisit(null);
+              setShowAllCustomers((prev) => !prev);
+            }}
+            className="min-h-[44px] shrink-0 rounded-md border border-line bg-surface px-2.5 text-[14px] font-semibold text-ink hover:bg-line/40"
+          >
+            {showAllCustomers ? "Hide customers" : "Show all customers"}
+          </button>
+        </div>
+      )}
+
+      {/* In-page confirmation before ending an active call to start another */}
+      {pendingSwitchVisit && (
+        <div
+          role="alertdialog"
+          aria-labelledby="switch-call-heading"
+          className="rounded-md border border-held-ink/40 bg-held-bg p-3 text-[14px] text-held-ink"
+        >
+          <p id="switch-call-heading" className="font-semibold">
+            End the current call?
+          </p>
+          <p className="mt-0.5">
+            Starting a call with {pendingSwitchVisit.customer_name} will leave{" "}
+            {activeCall?.customerName}&apos;s call.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={confirmSwitchCall}
+              className="min-h-[44px] rounded-md bg-action px-3 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              End and call {pendingSwitchVisit.customer_name}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingSwitchVisit(null)}
+              className="min-h-[44px] rounded-md border border-line bg-surface px-3 text-[14px] font-semibold text-ink hover:bg-canvas"
+            >
+              Keep current call
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Customer list (smoothly collapsible in 200ms while a call is active) */}
+      <div
+        className="collapsible-panel"
+        data-open={customerListOpen ? "true" : "false"}
+        aria-hidden={!customerListOpen}
+      >
+        <div className="collapsible-panel-inner">
+          <h3 className="mb-1.5 text-[14px] font-semibold text-muted">
+            Customers for tomorrow
+          </h3>
+          <ul className="flex max-h-[308px] flex-col gap-2 overflow-y-auto pr-1">
+            {visits.map((visit) => {
+              const pill = statusPill(visit);
+              const isCallingThis = startingVisitId === visit.id;
+              const isActive =
+                activeCall?.visitId === visit.id && !activeCall.done;
+              const callBlocked = pill.blockedReason !== null;
+              return (
+                <li
+                  key={visit.id}
+                  className={`flex items-center justify-between gap-2 rounded-md border p-2.5 ${
+                    isActive
+                      ? "border-action bg-canvas"
+                      : "border-line bg-surface"
+                  }`}
                 >
-                  {isCallingThis ? "Calling..." : `Call ${visit.customer_name}`}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-[16px] font-semibold text-ink">
+                        {visit.customer_name}
+                      </span>
+                      <span
+                        className={`inline-block rounded px-2 py-0.5 text-[14px] font-semibold leading-none ${pill.className}`}
+                      >
+                        {pill.label}
+                      </span>
+                    </div>
+                    <p className="text-[14px] text-muted">
+                      {visit.appliance}
+                      {callBlocked && pill.blockedReason !== pill.label
+                        ? `, ${pill.blockedReason}`
+                        : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={customerListOpen ? 0 : -1}
+                    disabled={callBlocked || busy || isActive}
+                    onClick={() => requestCall(visit)}
+                    className="min-h-[44px] shrink-0 rounded-md bg-action px-3 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
+                  >
+                    {isCallingThis
+                      ? "Calling..."
+                      : isActive
+                        ? "In call"
+                        : `Call ${visit.customer_name}`}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </div>
 
       {/* Transcript */}
-      <div className="border-t border-line pt-3">
-        <h3 className="mb-2 text-[14px] font-semibold text-muted">
+      <div className="border-t border-line pt-2.5">
+        <h3 className="mb-1.5 text-[14px] font-semibold text-muted">
           {activeCall ? `On call with ${activeCall.customerName}` : "Transcript"}
         </h3>
         <div
           role="log"
           aria-live="polite"
           aria-label="Call transcript"
-          className="flex min-h-[140px] max-h-[240px] flex-col gap-2 overflow-y-auto rounded-md border border-line bg-canvas p-3"
+          className={`flex flex-col gap-2 overflow-y-auto rounded-md border border-line bg-canvas p-2.5 ${
+            callActive
+              ? "min-h-[116px] max-h-[164px]"
+              : "min-h-[120px] max-h-[216px]"
+          }`}
         >
           {activeCall === null ? (
             <p className="m-auto text-center text-[14px] text-muted">
@@ -395,7 +548,7 @@ export default function CallPanel({
               {activeCall.transcript.map((entry) => (
                 <div
                   key={entry.id}
-                  className={`max-w-[92%] rounded-md px-3 py-2 text-[15px] ${
+                  className={`message-fade-in max-w-[92%] rounded-md px-3 py-1.5 text-[15px] leading-snug ${
                     entry.speaker === "agent"
                       ? "self-start border border-line bg-surface text-ink"
                       : "self-end bg-action text-white"
@@ -406,7 +559,9 @@ export default function CallPanel({
                       entry.speaker === "agent" ? "text-muted" : "text-white/90"
                     }`}
                   >
-                    {entry.speaker === "agent" ? "Assistant" : activeCall.customerName}
+                    {entry.speaker === "agent"
+                      ? "Assistant"
+                      : activeCall.customerName}
                   </span>
                   <p lang={containsDevanagari(entry.text) ? "hi" : "en"}>
                     {entry.text}
@@ -423,34 +578,54 @@ export default function CallPanel({
           )}
         </div>
 
+        {/* Call ended summary replaces keypad and reply box */}
         {callEnded && activeCall && (
           <div
             role="status"
-            className={`mt-3 rounded-md border px-3 py-2.5 text-[14px] ${
+            className={`mt-2.5 rounded-md border px-3 py-2.5 text-[14px] ${
               activeCall.needsHuman
                 ? "border-held-ink/30 bg-held-bg text-held-ink"
                 : "border-confirmed-ink/30 bg-confirmed-bg text-confirmed-ink"
             }`}
           >
             <p className="font-semibold">
-              Call ended: {activeCall.outcome ? activeCall.outcome.replace(/_/g, " ") : "finished"}
+              Call ended:{" "}
+              {activeCall.outcome
+                ? activeCall.outcome.replace(/_/g, " ")
+                : "finished"}
             </p>
             {activeCall.reason && <p className="mt-0.5">{activeCall.reason}</p>}
+            {nextBookedVisit ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => requestCall(nextBookedVisit)}
+                className="mt-2.5 min-h-[44px] w-full rounded-md bg-action px-4 text-[14px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {startingVisitId === nextBookedVisit.id
+                  ? "Calling..."
+                  : "Call next customer"}
+              </button>
+            ) : (
+              <p className="mt-2 font-semibold">
+                All customers have been handled.
+              </p>
+            )}
           </div>
         )}
       </div>
 
-      {/* Keypad input */}
+      {/* Keypad input (active key step only) */}
       {showKeypad && (
-        <div className="flex flex-col gap-2">
-          <div className="grid grid-cols-3 gap-2">
+        <div className="flex flex-col gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {KEYPAD_ROWS.flat().map((item) => (
               <button
                 key={item.key}
                 type="button"
-                disabled={busy || callEnded}
+                disabled={busy}
                 onClick={() => onSendKey(item.key)}
-                className={`flex min-h-[44px] flex-col items-center justify-center rounded-md border border-line bg-surface px-2 py-1.5 text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`flex min-h-[44px] flex-col items-center justify-center rounded-md border border-line bg-surface px-2 py-1 text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50 ${
                   item.key === "0" ? "col-start-2" : ""
                 }`}
               >
@@ -467,7 +642,7 @@ export default function CallPanel({
           </div>
           <button
             type="button"
-            disabled={busy || callEnded}
+            disabled={busy}
             onClick={onNoAnswer}
             className="min-h-[44px] w-full rounded-md border border-line bg-canvas px-4 text-[14px] font-semibold text-ink hover:bg-line/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -476,10 +651,13 @@ export default function CallPanel({
         </div>
       )}
 
-      {/* Text & mic input */}
+      {/* Text & mic input (active text step only) */}
       {showTextInput && (
         <form onSubmit={handleSubmitText} className="flex flex-col gap-2">
-          <label htmlFor="customer-reply" className="text-[14px] font-semibold text-ink">
+          <label
+            htmlFor="customer-reply"
+            className="text-[14px] font-semibold text-ink"
+          >
             {language === "hi" ? (
               <span lang="hi">ग्राहक का जवाब</span>
             ) : (
@@ -491,7 +669,7 @@ export default function CallPanel({
               id="customer-reply"
               type="text"
               value={replyText}
-              disabled={busy || callEnded}
+              disabled={busy}
               onChange={(event) => setReplyText(event.target.value)}
               lang={language === "hi" ? "hi" : "en"}
               placeholder={
@@ -504,10 +682,10 @@ export default function CallPanel({
             <button
               type="button"
               onClick={handleMicClick}
-              disabled={busy || callEnded}
+              disabled={busy}
               aria-pressed={isListening}
               aria-label={isListening ? "Stop listening" : "Voice input"}
-              className={`min-h-[44px] shrink-0 rounded-md border px-3 text-[14px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`min-h-[44px] shrink-0 rounded-md border px-3 text-[14px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                 isListening
                   ? "border-urgent-ink bg-urgent-bg text-urgent-ink"
                   : "border-line bg-surface text-ink hover:bg-canvas"
@@ -523,15 +701,15 @@ export default function CallPanel({
           )}
           <button
             type="submit"
-            disabled={busy || callEnded || !replyText.trim()}
-            className="min-h-[44px] w-full rounded-md bg-action px-4 text-[16px] font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
+            disabled={busy || !replyText.trim()}
+            className="min-h-[44px] w-full rounded-md bg-action px-4 text-[16px] font-semibold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
           >
             {isReplying ? "Agent is replying..." : "Send reply"}
           </button>
 
-          {useFake && !callEnded && (
-            <div className="pt-1">
-              <p className="mb-1.5 text-[14px] text-muted">Quick demo replies</p>
+          {useFake && (
+            <div className="pt-0.5">
+              <p className="mb-1 text-[14px] text-muted">Quick demo replies</p>
               <div className="flex flex-wrap gap-1.5">
                 {[
                   {
