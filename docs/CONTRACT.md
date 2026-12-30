@@ -1,6 +1,6 @@
-# Contract
+# API and data contract
 
-Shared function names, data shapes, and API bodies. Build exactly to this. Types live in `app/schemas.py`. 
+Shared function names, data shapes, and API bodies. Types live in `app/schemas.py`.
 
 ## Shared types (`app/schemas.py`)
 

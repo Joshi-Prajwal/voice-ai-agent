@@ -4,7 +4,9 @@ This demo follows up on appliance service visits by simulating customer calls, u
 
 **Author** Prajwal Joshi
 
-![Technician schedule in the demo](docs/screenshots/schedule.png)
+![A Hindi call that ends with a confirmed visit](docs/screenshots/call.png)
+
+**Contents:** [What it does](#what-it-does) · [Screenshots](#screenshots) · [Tech stack](#tech-stack) · [Setup](#set-up-on-windows) · [How a call works](#how-a-call-works) · [Why two databases](#why-two-databases) · [RAG](#service-questions-and-rag) · [Test results](#eight-cases) · [Traces](#langsmith-traces) · [Integration design](docs/INTEGRATION.md) · [Limits](#assumptions-and-limits)
 
 ## What it does
 
@@ -12,15 +14,51 @@ This demo follows up on appliance service visits by simulating customer calls, u
 - **Detail agent** reads the customer's reply for the problem, landmark, preferred time, or question.
 - **Decision agent** applies the scheduling rules and places eligible waiting customers in free slots.
 
+The model understands the customer's language. Python rules make every booking decision, and danger words are checked in code before the model is called.
+
+```mermaid
+flowchart LR
+    Call["Calling agent"] --> Detail["Detail agent"]
+    Detail --> Decision["Decision agent"]
+    Detail <-->|"Service question"| RAG["FAQ and price list"]
+    Call -->|"Retry limit"| Human["Staff queue"]
+    Detail -->|"Danger or unclear"| Human
+    Decision --> Schedule["Tomorrow's schedule"]
+    Human --> Schedule
+```
+
+The [detailed flow diagram](docs/FLOW.md) shows every pause and retry.
+
+## Screenshots
+
+| Urgent case for staff | Free slots filled from the waiting list |
+| --- | --- |
+| ![Burning smell reported in Hindi and shown as an urgent case](docs/screenshots/human-queue.png) | ![Schedule with three waiting customers placed in free slots](docs/screenshots/schedule.png) |
+
+On a phone, the call, schedule, and staff queue become three tabs.
+
+<img src="docs/screenshots/mobile.png" alt="Schedule on a phone screen" width="260">
+
+## Tech stack
+
+| Part | Technology |
+| --- | --- |
+| Call flow | LangGraph with a PostgreSQL checkpointer |
+| Model and embeddings | Gemini through LangChain |
+| API | Python 3.12 and FastAPI |
+| Databases | PostgreSQL 16 and MongoDB 7 in Docker Compose |
+| Frontend | React, TypeScript, Vite, and Tailwind CSS |
+| Voice | Web Speech API in Chrome |
+| Tracing and tests | LangSmith and pytest |
+
 ## Set up on Windows
 
 Install [Git 2.x](https://git-scm.com/downloads), [Python 3.12](https://www.python.org/downloads/release/python-3128/) with the Windows launcher, [Node.js 24 LTS](https://nodejs.org/en/download) with npm, and [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with a current Docker Compose plugin. The launcher uses Windows PowerShell 5.1. Start Docker Desktop in Linux containers mode. The Compose file uses PostgreSQL 16 and MongoDB 7.
 
-In PowerShell, enter the Git URL or the path to an existing checkout when prompted.
+In PowerShell:
 
 ```powershell
-$source = Read-Host 'Repository URL or local checkout path'
-git clone -- "$source" voice-ai-agent
+git clone https://github.com/Joshi-Prajwal/voice-ai-agent.git
 Set-Location voice-ai-agent
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -43,9 +81,7 @@ Open the [demo](http://127.0.0.1:5173) or the [interactive API docs](http://127.
 Install Git, Python 3.12, Node.js 24 LTS with npm, and Docker with the [Compose plugin](https://docs.docker.com/compose/install/). Use the same API key instructions above. Run the seed command only for a fresh, empty database.
 
 ```sh
-printf 'Repository URL or local checkout path: '
-read -r source
-git clone -- "$source" voice-ai-agent
+git clone https://github.com/Joshi-Prajwal/voice-ai-agent.git
 cd voice-ai-agent
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -85,13 +121,13 @@ On macOS and Linux, use `.venv/bin/python` in place of the Windows Python path.
 
 ## Read-only MCP tools
 
-After installing the requirements and starting the databases, run this command in Windows PowerShell from the repository root.
+After installing the requirements and starting the databases, register this command as a stdio server in any MCP client, with the repository root as the working directory.
 
 ```powershell
 .\.venv\Scripts\python.exe -m mcp_server.server
 ```
 
-Use this command as a stdio server in an MCP client. The [stdio server](mcp_server/server.py) exposes two read-only tools with no arguments.
+The [server](mcp_server/server.py) exposes two read-only tools with no arguments.
 
 - `get_schedule` groups tomorrow's visits by technician name using Asia/Kolkata time. Each visit shows the customer name, appliance, slot, status, and reason when available.
 - `get_human_cases` lists open cases, urgent first. Each case shows the customer name, appliance, priority, and reason for review.

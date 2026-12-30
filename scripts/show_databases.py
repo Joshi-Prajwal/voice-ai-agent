@@ -11,18 +11,8 @@ from pymongo.errors import PyMongoError
 from app.db import postgres
 
 
-_PLAN = Path(__file__).resolve().parents[1] / "BUILD_PLAN.md"
+_SCHEDULE_QUERY = Path(__file__).with_name("tomorrow_schedule.sql")
 _OPEN_CASES = {"sent_to_human": True, "human_status": "open"}
-
-
-def _demo_query() -> str:
-    plan = _PLAN.read_text(encoding="utf-8")
-    section = plan.partition("\n## 7. ")[2].partition("\n## 8. ")[0]
-    after_heading = section.partition("**Demo query:**")[2]
-    query, fence, _ = after_heading.partition("```sql\n")[2].partition("\n```")
-    if not query or not fence:
-        raise ValueError("The PostgreSQL demo query was not found in BUILD_PLAN.md.")
-    return query
 
 
 def _table(headers: list[str], rows: list[tuple]) -> None:
@@ -101,7 +91,7 @@ def _show_mongo() -> None:
 
 def main() -> int:
     try:
-        _show_postgres(_demo_query())
+        _show_postgres(_SCHEDULE_QUERY.read_text(encoding="utf-8").strip())
         _show_mongo()
     except (OSError, ValueError, psycopg.Error, PyMongoError) as error:
         print(f"Could not read the demo databases ({type(error).__name__}).")
