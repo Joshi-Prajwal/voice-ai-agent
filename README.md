@@ -91,7 +91,10 @@ After installing the requirements and starting the databases, run this command i
 .\.venv\Scripts\python.exe -m mcp_server.server
 ```
 
-Use this command as a stdio server in an MCP client. The [stdio server](mcp_server/server.py) exposes two tools with no arguments. `get_schedule` groups tomorrow's visits by technician ID using Asia/Kolkata time. `get_human_cases` lists the visit ID and priority of each open case, urgent first.
+Use this command as a stdio server in an MCP client. The [stdio server](mcp_server/server.py) exposes two read-only tools with no arguments.
+
+- `get_schedule` groups tomorrow's visits by technician name using Asia/Kolkata time. Each visit shows the customer name, appliance, slot, status, and reason when available.
+- `get_human_cases` lists open cases, urgent first. Each case shows the customer name, appliance, priority, and reason for review.
 
 ## How a call works
 

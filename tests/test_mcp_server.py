@@ -33,28 +33,46 @@ def test_stdio_tools_only_read_the_isolated_schedule_and_open_cases():
             cases = await client.call_tool("get_human_cases")
             assert not schedule.is_error and not cases.is_error
             for result in (schedule, cases):
-                assert "private-test" not in result.model_dump_json()
+                payload = result.model_dump_json()
+                for private in ("private-test", "0000000001", "00000 00001", "thread_id", "api_key", "phone"):
+                    assert private not in payload.casefold()
 
             visits = schedule.structured_content
-            assert set(visits) == {"1", "2", "3"}
-            assert [[row["visit_id"] for row in visits[key]] for key in ("1", "2", "3")] == [
+            technicians = ["Arun Rao", "Neha Singh", "Vikram Kumar"]
+            assert set(visits) == set(technicians)
+            assert [[row["visit_id"] for row in visits[name]] for name in technicians] == [
                 [1, 2, 3, 4], [5, 6, 7], [8, 9, 10],
             ]
-            assert all(set(row) == {"visit_id", "slot_id", "status"} for rows in visits.values() for row in rows)
+            assert visits["Arun Rao"][0] == {
+                "visit_id": 1, "customer_name": "Asha Patel", "appliance": "Refrigerator",
+                "slot_id": "09-11", "status": "held", "reason": "No answer after two attempts.",
+            }
+            assert visits["Arun Rao"][1]["reason"] is None
+            assert visits["Neha Singh"][0]["reason"] == "Follow up. [redacted] [redacted] [redacted]"
             assert cases.structured_content == {"result": [
-                {"visit_id": 3, "priority": "high"}, {"visit_id": 1, "priority": "normal"},
+                {"visit_id": 3, "customer_name": "Meera Iyer", "appliance": "Microwave",
+                 "priority": "high", "reason": "Burning smell reported."},
+                {"visit_id": 1, "customer_name": "Asha Patel", "appliance": "Refrigerator",
+                 "priority": "normal", "reason": "No answer after two attempts. [redacted] [redacted] [redacted]"},
             ]}
-            print("get_schedule", visits)
+            print("get_schedule visit counts", {name: len(rows) for name, rows in visits.items()})
+            print("get_schedule first visit for Arun Rao", visits["Arun Rao"][0])
             print("get_human_cases", cases.structured_content)
 
     with isolated_demo() as database:
+        private = "+91 00000 00001 thread_id=private-test-1 API_KEY=private-test-key"
         with postgres.connect() as connection:
             assert seed(connection)
-            connection.execute("UPDATE schedule SET reason = 'private-test' WHERE visit_id = 1")
+            connection.execute("UPDATE schedule SET status = 'held', reason = 'No answer after two attempts.' WHERE visit_id = 1")
+            connection.execute("UPDATE schedule SET reason = %s WHERE visit_id = 5", (f"Follow up. {private}",))
         database.decisions.insert_many([
             {"thread_id": f"private-test-{visit}", "visit_id": visit, "priority": priority,
-             "human_status": status, "sent_to_human": True, "reason": "private-test"}
-            for visit, priority, status in [(1, "normal", "open"), (2, "high", "resolved"), (3, "high", "open")]
+             "human_status": status, "sent_to_human": True, "reason": reason}
+            for visit, priority, status, reason in [
+                (1, "normal", "open", f"No answer after two attempts. {private}"),
+                (2, "high", "resolved", "Resolved by staff."),
+                (3, "high", "open", "Burning smell reported."),
+            ]
         ])
         before = list(database.decisions.find())
         indexes = database.decisions.index_information()
@@ -74,6 +92,14 @@ def test_stdio_reports_unavailable_databases():
                 assert "127.0.0.1" not in message and port not in message
                 print(name, message)
 
-    with isolated_demo(), socket.socket() as unused:
+        async with Client(_server(POSTGRES_HOST="127.0.0.1", POSTGRES_PORT=port)) as client:
+            result = await client.call_tool("get_human_cases")
+            assert result.is_error and "PostgreSQL is unavailable" in result.content[0].text
+            print("get_human_cases", result.content[0].text)
+
+    with isolated_demo() as database, socket.socket() as unused:
+        database.decisions.insert_one({
+            "visit_id": 1, "human_status": "open", "sent_to_human": True, "priority": "normal", "reason": "No answer.",
+        })
         unused.bind(("127.0.0.1", 0))
         asyncio.run(check_errors(str(unused.getsockname()[1])))
