@@ -18,12 +18,14 @@ _OPEN_CASE = {"sent_to_human": True, "human_status": "open"}
 
 
 @contextmanager
-def _database():
+def _database(*, required: bool = False):
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     with MongoClient("127.0.0.1", int(os.getenv("MONGO_PORT") or "27017"), timeoutMS=5000) as client:
         try:
             yield client[os.getenv("MONGO_DB") or "voice_ai"]
         except PyMongoError as error:
+            if required:
+                raise
             _LOGGER.warning("MongoDB call log operation failed (%s)", type(error).__name__)
 
 
@@ -67,7 +69,7 @@ def save_decision(
         "sent_to_human": sent_to_human, "priority": priority,
         "human_status": "open" if sent_to_human else None, "created_at": datetime.now(UTC),
     }
-    with _database() as database:
+    with _database(required=sent_to_human) as database:
         decisions = _decisions(database)
         if sent_to_human:
             # A retried handoff has the same open case and keeps its place in the queue.
@@ -80,14 +82,13 @@ def save_decision(
 
 
 def open_human_cases() -> list[HumanCase]:
-    with _database() as database:
+    with _database(required=True) as database:
         documents = _decisions(database).find(_OPEN_CASE).sort([("priority", 1), ("created_at", 1), ("_id", 1)])
         return [HumanCase.model_validate(document) for document in documents]
-    return []
 
 
 def close_human_case(thread_id: str) -> None:
-    with _database() as database:
+    with _database(required=True) as database:
         _decisions(database).update_one(
             {"thread_id": thread_id, **_OPEN_CASE}, {"$set": {"human_status": "resolved"}},
         )

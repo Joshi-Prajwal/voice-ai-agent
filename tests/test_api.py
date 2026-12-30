@@ -1,22 +1,35 @@
 """Exercise the HTTP contract with live mock data and no model calls."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from datetime import timedelta
+from threading import Barrier, Event
 from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from pymongo.errors import AutoReconnect
 
-from app.db import postgres
+from app.config import tomorrow
+from app.db import mongo, postgres
 from app.main import app
+from app.services import llm
+from scripts.demo import isolated_demo, reset
 from test_calling import _attempts, _schedule, logs
+from test_details import FakeChat, reply
 
 
 @pytest.fixture
 def client(logs, monkeypatch):
     monkeypatch.setenv("APP_ENV", "development")
     with TestClient(app) as web:
+        yield web
+
+
+@pytest.fixture
+def review_client():
+    with isolated_demo(), TestClient(app) as web:
+        reset(web)
         yield web
 
 
@@ -79,6 +92,146 @@ def test_customer_cannot_resume_a_closed_call(client):
     assert response.json()["message"] == "Your visit has been cancelled."
     assert response.json()["done"]
     _error(_input(client, thread, "key", "1"), 409, "This call has ended.")
+
+
+def test_old_call_cannot_hold_a_cancelled_visit(review_client):
+    old_call, other_call = _start(review_client), _start(review_client)
+    assert _input(review_client, old_call, "no_answer").json()["expects"] == "key"
+    assert _input(review_client, other_call, "key", "2").json()["outcome"] == "cancelled"
+
+    _error(_input(review_client, old_call, "no_answer"), 409, "This visit was cancelled.")
+    assert postgres.get_visit(2).status == "cancelled" and _schedule(2) == ("released", "11-13")
+    assert review_client.get("/human-cases").json() == []
+
+
+def test_old_call_cannot_act_on_a_slot_that_was_moved(review_client, monkeypatch):
+    old_call, other_call = _start(review_client), _start(review_client)
+    model = FakeChat([reply(problem="not draining", landmark="near the library", preferred_slot="14-16", slot_clarity="exact")])
+    monkeypatch.setattr(llm, "get_chat_model", lambda: model)
+    _input(review_client, other_call, "key", "3")
+    moved = _input(review_client, other_call, "text", "14-16, it will not drain, near the library")
+    assert moved.json()["outcome"] == "confirmed" and _schedule(2) == ("confirmed", "14-16")
+
+    _error(_input(review_client, old_call, "key", "2"), 409, "The booking has changed. Start a new call.")
+    assert postgres.get_visit(2).status == "confirmed" and _schedule(2) == ("confirmed", "14-16")
+
+
+def test_cannot_start_a_call_after_the_visit_was_released_for_a_future_date(review_client, monkeypatch):
+    thread = _start(review_client)
+    future = tomorrow() + timedelta(days=2)
+    model = FakeChat([reply(problem="not draining", landmark="near the library", preferred_date=future)])
+    monkeypatch.setattr(llm, "get_chat_model", lambda: model)
+    _input(review_client, thread, "key", "3")
+    moved = _input(review_client, thread, "text", f"Come on {future.isoformat()}, it will not drain, near the library")
+    assert moved.json()["outcome"] == "rescheduled" and _schedule(2) == ("released", "11-13")
+
+    _error(review_client.post("/calls", json={"visit_id": 2}), 409, "This visit has no active booking.")
+
+
+def test_call_retry_finishes_a_cancel_after_postgres_recovers(review_client, monkeypatch):
+    thread = _start(review_client)
+    with monkeypatch.context() as fault:
+        def offline(_day):
+            raise psycopg.OperationalError("temporary test disconnect")
+
+        fault.setattr(postgres, "count_uncalled_visits", offline)
+        _error(_input(review_client, thread, "key", "2"), 503, "Service is not available. Try again.")
+
+    _error(_input(review_client, thread, "key", "1"), 409, "Retry the previous reply first.")
+    response = _input(review_client, thread, "key", "2")
+    assert response.status_code == 200 and response.json()["outcome"] == "cancelled"
+    assert response.json()["message"] == "Your visit has been cancelled."
+    assert _attempts(2) == [(1, "2", "cancelled")]
+
+
+def test_handoff_is_retried_when_the_ticket_database_recovers(review_client, monkeypatch):
+    thread = _start(review_client)
+    assert _input(review_client, thread, "no_answer").json()["expects"] == "key"
+    with monkeypatch.context() as fault:
+        def offline(_database):
+            raise AutoReconnect("temporary test disconnect")
+
+        fault.setattr(mongo, "_decisions", offline)
+        _error(_input(review_client, thread, "no_answer"), 503, "Service is not available. Try again.")
+        _error(review_client.get("/human-cases"), 503, "Service is not available. Try again.")
+    assert review_client.get("/human-cases").json() == []
+
+    response = _input(review_client, thread, "no_answer")
+    assert response.status_code == 200 and response.json()["needs_human"]
+    assert response.json()["message"] == "Our team will review your visit."
+    assert _attempts(2) == [(1, None, "no_answer"), (2, None, "no_answer")]
+    case, = review_client.get("/human-cases").json()
+    assert case["thread_id"] == thread and _schedule(2) == ("held", "11-13")
+
+
+def test_resolution_can_retry_when_mongo_fails_to_close_the_ticket(review_client, monkeypatch):
+    thread = _start(review_client)
+    _human(review_client, thread)
+    endpoint = f"/human-cases/{thread}/resolve"
+    with monkeypatch.context() as fault:
+        def offline(_database):
+            raise AutoReconnect("temporary test disconnect")
+
+        fault.setattr(mongo, "_decisions", offline)
+        _error(review_client.post(endpoint, json={"action": "release"}), 503, "Service is not available. Try again.")
+    assert review_client.get("/human-cases").json()[0]["thread_id"] == thread
+    assert _schedule(2) == ("released", "11-13")
+    assert review_client.post(endpoint, json={"action": "release"}).json() == {"ok": True}
+    assert review_client.get("/human-cases").json() == []
+
+
+@pytest.mark.parametrize(("visit_id", "speech", "warning"), [
+    (2, "The gas cylinder is leaking", "do not touch switches or plugs"),
+    (1, "गैस सिलेंडर लीक हो रहा है", "स्विच या प्लग न छुएँ"),
+    (2, "The oven caught fire", "only if it is safe"),
+])
+def test_reported_gas_leak_or_fire_uses_the_urgent_path(review_client, monkeypatch, visit_id, speech, warning):
+    model = FakeChat([RuntimeError("Gemini is down")])
+    monkeypatch.setattr(llm, "get_chat_model", lambda: model)
+    thread = _start(review_client, visit_id)
+    _input(review_client, thread, "key", "1")
+    response = _input(review_client, thread, "text", speech)
+    assert response.json()["needs_human"] and warning in response.json()["message"]
+    assert model.calls == []
+    case, = review_client.get("/human-cases").json()
+    assert case["thread_id"] == thread and case["priority"] == "high"
+
+
+def test_reset_waits_for_a_call_already_processing_a_reply(review_client, monkeypatch):
+    entered_model, release_model, reset_finished = Event(), Event(), Event()
+
+    class DelayedModel(FakeChat):
+        def invoke(self, messages):
+            entered_model.set()
+            assert release_model.wait(10)
+            return super().invoke(messages)
+
+    model = DelayedModel([reply(
+        problem="not draining", landmark="near the library", preferred_slot="14-16", slot_clarity="exact",
+    )])
+    monkeypatch.setattr(llm, "get_chat_model", lambda: model)
+    thread = _start(review_client)
+    _input(review_client, thread, "key", "3")
+
+    def reset_during_call():
+        try:
+            return review_client.post("/demo/reset")
+        finally:
+            reset_finished.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        call = pool.submit(_input, review_client, thread, "text", "14-16 please. It will not drain. I am near the library.")
+        assert entered_model.wait(5)
+        ongoing_reset = pool.submit(reset_during_call)
+        try:
+            assert not reset_finished.wait(1)
+        finally:
+            release_model.set()
+        assert call.result().json()["outcome"] == "confirmed"
+        assert ongoing_reset.result().json() == {"ok": True}
+
+    assert _schedule(2) == ("booked", "11-13") and postgres.get_visit(2).status == "booked"
+    _error(_input(review_client, thread, "key", "1"), 404, "Call not found.")
 
 
 def test_human_cases_include_customer_and_validate_move(client):

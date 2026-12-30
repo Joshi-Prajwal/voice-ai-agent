@@ -1,6 +1,7 @@
 """FastAPI entry point for the checkpointed call graph."""
 
 from contextlib import asynccontextmanager, contextmanager
+from datetime import date
 from typing import get_args
 from uuid import uuid4
 
@@ -74,10 +75,14 @@ async def unexpected_error(request: Request, error: Exception):
 
 
 @contextmanager
-def _lock_call(thread_id: str):
-    # Use a separate transaction so the lock also covers checkpoint reads and resumes across workers.
+def _lock_visit(visit_id: int):
+    # Serialize changes across threads for the same visit, including threads in different API workers.
     with postgres.connect() as connection:
-        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"voice_ai.call:{thread_id}",))
+        connection.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':voice_ai.demo', 0))")
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || %s, 0))",
+            (f":voice_ai.visit:{visit_id}",),
+        )
         yield
 
 
@@ -98,6 +103,13 @@ def _snapshot(graph, thread_id: str):
     return snapshot
 
 
+@contextmanager
+def _lock_call(graph, thread_id: str):
+    visit_id = _snapshot(graph, thread_id).values["visit_id"]
+    with _lock_visit(visit_id):
+        yield _snapshot(graph, thread_id)
+
+
 def _pause(interrupts) -> dict:
     return interrupts[0].value if interrupts else {}
 
@@ -113,31 +125,58 @@ def _reply(result: dict, previous_turns: int = 0) -> CallInputReply:
     )
 
 
-@app.post("/calls", response_model=StartCallReply)
-def start_call(body: StartCallRequest, request: Request) -> StartCallReply:
+def _callable_visit(visit_id: int, *, check_queue: bool = False) -> Visit:
     try:
-        visit = postgres.get_visit(body.visit_id)
+        visit = postgres.get_visit(visit_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Visit not found.") from None
     if visit.do_not_call:
         raise HTTPException(status_code=409, detail="This customer asked not to be called.")
     if visit.status == "cancelled":
         raise HTTPException(status_code=409, detail="This visit was cancelled.")
-    if visit.status == "needs_human" or any(case.visit_id == visit.id for case in mongo.open_human_cases()):
+    if visit.status == "needs_human" or (
+        (check_queue or visit.status == "confirmed") and any(case.visit_id == visit.id for case in mongo.open_human_cases())
+    ):
         raise HTTPException(status_code=409, detail="This visit is waiting for a person to review it.")
+    return visit
 
-    thread_id = str(uuid4())
-    reply = _reply(_invoke(request.app.state.graph, {"visit_id": visit.id}, thread_id, visit.id, "voice_call_start"))
-    return StartCallReply(thread_id=thread_id, message=reply.message, expects=reply.expects)
+
+def _slot_for_call(visit_id: int, visit_date: date) -> str | None:
+    return next((row.slot_id for row in postgres.get_schedule(visit_date) if row.visit_id == visit_id), None)
+
+
+def _retry_pending_turn(graph, thread_id: str, snapshot, body, pause_type: str, name: str):
+    # The reply may already be in the checkpoint even though a later node failed.
+    previous = next((state for state in graph.get_state_history(_call_config(thread_id)) if state.interrupts), None)
+    if previous is None or _pause(previous.interrupts).get("type") != pause_type:
+        raise HTTPException(status_code=409, detail="This call is waiting for a different kind of reply.")
+    if snapshot.values["last_input"] != body.model_dump():
+        raise HTTPException(status_code=409, detail="Retry the previous reply first.")
+    result = _invoke(graph, None, thread_id, snapshot.values["visit_id"], name)
+    return result, len(previous.values["transcript"])
+
+
+@app.post("/calls", response_model=StartCallReply)
+def start_call(body: StartCallRequest, request: Request) -> StartCallReply:
+    with _lock_visit(body.visit_id):
+        visit = _callable_visit(body.visit_id, check_queue=True)
+        if _slot_for_call(visit.id, tomorrow()) is None:
+            raise HTTPException(status_code=409, detail="This visit has no active booking.")
+        thread_id = str(uuid4())
+        reply = _reply(_invoke(request.app.state.graph, {"visit_id": visit.id}, thread_id, visit.id, "voice_call_start"))
+        return StartCallReply(thread_id=thread_id, message=reply.message, expects=reply.expects)
 
 
 @app.post("/calls/{thread_id}/input", response_model=CallInputReply)
 def call_input(thread_id: str, body: CallInputRequest, request: Request) -> CallInputReply:
     graph = request.app.state.graph
-    with _lock_call(thread_id):
-        snapshot = _snapshot(graph, thread_id)
+    name = f"voice_call_{body.type}"
+    with _lock_call(graph, thread_id) as snapshot:
         pause = _pause(snapshot.interrupts)
         if not pause:
+            if snapshot.next:
+                result, previous_turns = _retry_pending_turn(graph, thread_id, snapshot, body, "customer_input", name)
+                return _reply(result, previous_turns)
             raise HTTPException(status_code=409, detail="This call has ended.")
         if pause.get("type") != "customer_input":
             raise HTTPException(status_code=409, detail="This call is waiting for a person to review it.")
@@ -149,8 +188,11 @@ def call_input(thread_id: str, body: CallInputRequest, request: Request) -> Call
             raise HTTPException(status_code=422, detail="Leave the value empty when there is no answer.")
         if body.type != "no_answer" and (body.value is None or not body.value.strip()):
             raise HTTPException(status_code=422, detail="Enter a key or text before submitting.")
-        result = _invoke(graph, Command(resume=body.model_dump()), thread_id, snapshot.values["visit_id"],
-                         f"voice_call_{body.type}")
+        visit = _callable_visit(snapshot.values["visit_id"])
+        booked_slot = _slot_for_call(visit.id, date.fromisoformat(snapshot.values["visit_date"]))
+        if booked_slot is None or booked_slot != snapshot.values["current_slot"]:
+            raise HTTPException(status_code=409, detail="The booking has changed. Start a new call.")
+        result = _invoke(graph, Command(resume=body.model_dump()), thread_id, visit.id, name)
         return _reply(result, len(snapshot.values["transcript"]))
 
 
@@ -186,12 +228,15 @@ def resolve_case(thread_id: str, body: HumanResolveRequest, request: Request) ->
     if body.action == "move" and body.slot_id not in get_args(Slot):
         raise HTTPException(status_code=422, detail="Choose a valid slot before moving the visit.")
     graph = request.app.state.graph
-    with _lock_call(thread_id):
-        snapshot = _snapshot(graph, thread_id)
-        if _pause(snapshot.interrupts).get("type") != "human_review":
+    name = f"voice_call_human_{body.action}"
+    with _lock_call(graph, thread_id) as snapshot:
+        pause = _pause(snapshot.interrupts)
+        if not pause and snapshot.next:
+            result, _ = _retry_pending_turn(graph, thread_id, snapshot, body, "human_review", name)
+        elif pause.get("type") == "human_review":
+            result = _invoke(graph, Command(resume=body.model_dump()), thread_id, snapshot.values["visit_id"], name)
+        else:
             raise HTTPException(status_code=409, detail="This call is not waiting for a human decision.")
-        result = _invoke(graph, Command(resume=body.model_dump()), thread_id, snapshot.values["visit_id"],
-                         f"voice_call_human_{body.action}")
         if _pause(result.get("__interrupt__", ())).get("type") == "human_review":
             detail = "That slot is full. Choose another slot." if result.get("decision_reason") == "slot full" else (
                 "The booking could not be moved. Choose another action."

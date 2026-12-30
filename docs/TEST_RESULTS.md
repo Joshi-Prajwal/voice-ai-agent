@@ -1,9 +1,9 @@
 # Live call test results
 
-- Run time: `2026-12-30T05:11:08+05:30`
+- Run time: `2026-12-30T10:59:13+05:30`
 - Model: `gemini-3.5-flash-lite`
 - Command: `.\.venv\Scripts\python.exe -X utf8 -m scripts.run_cases`
-- Gemini request attempts: 12
+- Gemini request attempts: 11
 
 | Case | Scenario | Result |
 | --- | --- | --- |

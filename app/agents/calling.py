@@ -168,6 +168,6 @@ def apply_human_decision(state: GraphState) -> dict:
     postgres.update_visit(visit_id, status=outcome)
     visit = postgres.get_visit(visit_id)
     turns = [] if visit.do_not_call else [transcript_turn("agent", customer_message(outcome, visit.language, **values))]
-    mongo.save_decision(state["thread_id"], visit_id, "decision", f"human_{action}", reason, False, "normal")
     mongo.close_human_case(state["thread_id"])
+    mongo.save_decision(state["thread_id"], visit_id, "decision", f"human_{action}", reason, False, "normal")
     return {"outcome": outcome, "decision_reason": reason, "transcript": turns}

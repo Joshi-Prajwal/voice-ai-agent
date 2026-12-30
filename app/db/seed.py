@@ -116,6 +116,8 @@ def reset_demo_data() -> None:
     with connect() as connection, MongoClient(
         "127.0.0.1", int(os.getenv("MONGO_PORT") or "27017"), timeoutMS=5000
     ) as mongo:
+        # A reset must finish outside any in-flight call turn that can write to these tables.
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':voice_ai.demo', 0))")
         mongo.admin.command("ping")
         checkpoints = connection.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename = ANY(%s)",

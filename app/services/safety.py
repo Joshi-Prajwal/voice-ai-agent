@@ -13,14 +13,15 @@ def _whole_word(pattern: str) -> re.Pattern:
 
 
 _GAS = _whole_word(
-    r"gas\s+(?:(?:stove|cooker|cylinder)\s+)?(?:smell|leak(?:ing)?)|"
+    r"gas\s+(?:(?:stove|cooker|cylinder)\s+(?:(?:is|was)\s+)?)?(?:smell|leak(?:ing)?)|"
     r"gas(?!\s+(?:stove|cooker|cylinder|pressure|burner)\b)|"
-    r"गैस(?!\s+(?:चूल्हा|चूल्हे|स्टोव|सिलेंडर))|गैस\s+(?:लीक|की\s+(?:गंध|बदबू))"
+    r"गैस(?!\s+(?:चूल्हा|चूल्हे|स्टोव|सिलेंडर))|"
+    r"गैस(?:\s+(?:चूल्हा|चूल्हे|स्टोव|सिलेंडर))?\s+(?:लीक|की\s+(?:गंध|बदबू))"
 )
 _DANGER = _whole_word(
-    r"burning|smoke|smoking|spark(?:s|ing)?(?!\s+plugs?\b)|shocks?(?!\s+absorbers?\b)|"
+    r"burning|smoke|smoking|(?:caught|on)\s+fire|spark(?:s|ing)?(?!\s+plugs?\b)|shocks?(?!\s+absorbers?\b)|"
     r"jalne(?:\s+ki\s+badb(?:u|oo))?|dhua+n?|chingaa?ri|jhatka|"
-    r"जलने|जल\s+रह[ाीे]|धुआं|धुआँ|धुँआ|धुआ|चिंगारी|करंट|झटका"
+    r"जलने|जल\s+रह[ाीे]|आग\s+लग(?:ी|ने)?|धुआं|धुआँ|धुँआ|धुआ|चिंगारी|करंट|झटका"
 )
 _DO_NOT_CALL = _whole_word(
     r"(?:do\s+not|don't|never)\s+(?:call|phone)(?:\s+me)?\s+(?:again|anymore|ever)|"
