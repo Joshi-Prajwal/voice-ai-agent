@@ -83,6 +83,16 @@ Use the repository root. The automated tests use a fake model and need healthy d
 
 On macOS and Linux, use `.venv/bin/python` in place of the Windows Python path.
 
+## Read-only MCP tools
+
+After installing the requirements and starting the databases, run this command in Windows PowerShell from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -m mcp_server.server
+```
+
+Use this command as a stdio server in an MCP client. The [stdio server](mcp_server/server.py) exposes two tools with no arguments. `get_schedule` groups tomorrow's visits by technician ID using Asia/Kolkata time. `get_human_cases` lists the visit ID and priority of each open case, urgent first.
+
 ## How a call works
 
 The [flow diagram](docs/FLOW.md) shows where the call pauses for a customer or staff reply. Gemini reads English, Hindi, or Hinglish and extracts structured details. It also drafts service answers from the retrieved FAQ or price list. The Python code applies retry and safety rules, validates the extracted time, and checks availability before keeping, moving, or releasing a slot. A person can resolve a handoff from the queue.

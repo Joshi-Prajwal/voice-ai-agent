@@ -67,6 +67,6 @@ The box for asking and listening groups separate nodes. Key 1 asks for the probl
 
 ## How a call pauses and continues
 
-LangGraph pauses with `interrupt()`. Its PostgreSQL checkpointer saves the state under the call's thread ID. When the API receives a customer reply or staff decision, it checks the type of pause and resumes that same thread with the reply. A PostgreSQL lock serializes replies to the same thread. The graph wiring and route rules live in [build.py](../app/graph/build.py) and [routing.py](../app/graph/routing.py). The [API](../app/main.py) owns the checkpoint and resume calls.
+LangGraph pauses with `interrupt()`. Its PostgreSQL checkpointer saves the state under the call's thread ID. When the API receives a customer reply or staff decision, it checks the type of pause and resumes that same thread with the reply. A PostgreSQL lock lets only one request at a time change a visit, even when two different call threads refer to it. The graph wiring and route rules live in [build.py](../app/graph/build.py) and [routing.py](../app/graph/routing.py). The [API](../app/main.py) owns the checkpoint and resume calls.
 
 The graph writes the MongoDB ticket in `create_ticket`, then saves the transcript in `finish_call` before pausing in `human_review`. The staff queue can show the ticket while the graph waits. LangGraph re-enters the paused node when it resumes, so ticket creation stays in its own step. If a staff member picks a full slot, the case stays open and the graph waits for another choice.

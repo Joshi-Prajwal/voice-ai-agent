@@ -14,3 +14,4 @@ pytest
 numpy
 httpx
 psycopg-pool
+mcp>=2.4.1,<3
